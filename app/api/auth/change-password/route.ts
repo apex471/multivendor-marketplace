@@ -40,16 +40,25 @@ export async function POST(request: NextRequest) {
       return sendValidationError('Password too short', { newPassword: 'Password must be at least 6 characters' });
     }
 
-    const user = await User.findById(decoded.userId);
+    const user = await User.findById(decoded.userId, { includePassword: true });
     if (!user) return sendNotFound('User not found');
 
-    const isPasswordValid = await User.comparePassword(decoded.userId, body.currentPassword);
+    const isPasswordValid = await User.comparePassword(decoded.userId, body.currentPassword, user.password);
     if (!isPasswordValid) {
       return sendError('Current password is incorrect', 401, { currentPassword: 'Current password is incorrect' });
     }
 
-    // updateOne hashes the password automatically
-    await User.updateOne(decoded.userId, { password: body.newPassword });
+    if (await User.isPasswordReused(user, body.newPassword)) {
+      return sendValidationError('You cannot reuse a previously used password.', {
+        newPassword: 'You cannot reuse a password you have used before. Please choose a different password.',
+      });
+    }
+
+    // updateOne hashes the password once automatically and records passwordHistory
+    await User.updateOne(decoded.userId, {
+      password: body.newPassword,
+      passwordHistory: User.collectPasswordHashes(user),
+    });
 
     return sendSuccess(null, 'Password changed successfully');
   } catch (error) {

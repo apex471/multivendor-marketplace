@@ -34,6 +34,7 @@ export async function GET(
       const u = docToObject<any>(d)!;
       // Strip sensitive fields
       delete u.password;
+      delete u.passwordHistory;
       delete u.emailVerificationToken;
       delete u.emailVerificationExpires;
       return u;

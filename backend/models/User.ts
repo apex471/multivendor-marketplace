@@ -29,6 +29,7 @@ export interface IUser {
   lastName: string;
   email: string;
   password: string;
+  passwordHistory?: string[];
   phoneNumber?: string;
   role: UserRole;
   avatar?: string;
@@ -76,12 +77,52 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
   ) as T;
 }
 
+/** Strip sensitive fields from a user object unless explicitly requested */
+function stripSensitiveFields(
+  user: IUser & { id: string },
+  options?: { includePassword?: boolean; includeVerification?: boolean }
+): IUser & { id: string } {
+  if (!options?.includePassword) {
+    delete (user as unknown as Record<string, unknown>).password;
+    delete (user as unknown as Record<string, unknown>).passwordHistory;
+  }
+  if (!options?.includeVerification) {
+    delete (user as unknown as Record<string, unknown>).emailVerificationToken;
+    delete (user as unknown as Record<string, unknown>).emailVerificationExpires;
+  }
+  return user;
+}
+
+const BCRYPT_HASH_RE = /^\$2[aby]\$\d{2}\$.{53}$/;
+const MAX_PASSWORD_HISTORY = 20;
+
 export const User = {
+  /** Collect all stored password hashes (current + history) for reuse checks */
+  collectPasswordHashes(user: Partial<IUser>): string[] {
+    const raw = [
+      ...(user.password ? [user.password] : []),
+      ...(Array.isArray(user.passwordHistory) ? user.passwordHistory : []),
+    ];
+    return Array.from(new Set(raw.filter((h): h is string => typeof h === 'string' && h.length > 0)));
+  },
+
+  /** Return true if plainPassword matches the current password or any stored historical password */
+  async isPasswordReused(user: Partial<IUser>, plainPassword: string): Promise<boolean> {
+    const hashes = this.collectPasswordHashes(user);
+    for (const hash of hashes) {
+      if (await bcrypt.compare(plainPassword, hash)) {
+        return true;
+      }
+    }
+    return false;
+  },
+
   // ── Create ────────────────────────────────────────────────────────────────
   async create(data: Omit<IUser, 'id' | 'createdAt' | 'updatedAt'>): Promise<IUser & { id: string }> {
-    // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const hashed = await bcrypt.hash(data.password, salt);
+    // Hash password once unless already hashed
+    const hashed = BCRYPT_HASH_RE.test(data.password)
+      ? data.password
+      : await bcrypt.hash(data.password, await bcrypt.genSalt(10));
 
     // Auto-approve all user roles to ensure no features are blocked after registration
     const applicationStatus = 'approved';
@@ -90,6 +131,7 @@ export const User = {
     const doc: Record<string, unknown> = stripUndefined({
       ...data,
       password: hashed,
+      passwordHistory: [hashed],
       applicationStatus,
       isEmailVerified: data.isEmailVerified ?? false,
       isPhoneVerified: data.isPhoneVerified ?? false,
@@ -106,13 +148,8 @@ export const User = {
   async findById(id: string, options?: { includePassword?: boolean; includeVerification?: boolean }): Promise<(IUser & { id: string }) | null> {
     const snap = await db.collection(USERS).doc(id).get();
     if (!snap.exists) return null;
-        const user = docToObject<IUser>(snap)!;
-    if (!options?.includePassword) delete (user as any).password;
-    if (!options?.includeVerification) {
-      delete (user as any).emailVerificationToken;
-      delete (user as any).emailVerificationExpires;
-    }
-    return user;
+    const user = docToObject<IUser>(snap)!;
+    return stripSensitiveFields(user, options);
   },
 
   // ── Find one by field ─────────────────────────────────────────────────────
@@ -135,12 +172,7 @@ export const User = {
             const s = await db.collection(USERS).where(k, '==', v).limit(1).get();
             if (!s.empty) {
               const u = docToObject<IUser>(s.docs[0])!;
-              if (!options?.includePassword) delete (u as any).password;
-              if (!options?.includeVerification) {
-                delete (u as any).emailVerificationToken;
-                delete (u as any).emailVerificationExpires;
-              }
-              return u;
+              return stripSensitiveFields(u, options);
             }
           }
         }
@@ -149,12 +181,7 @@ export const User = {
     }
 
     const user = docToObject<IUser>(snap.docs[0])!;
-    if (!options?.includePassword) delete (user as any).password;
-    if (!options?.includeVerification) {
-      delete (user as any).emailVerificationToken;
-      delete (user as any).emailVerificationExpires;
-    }
-    return user;
+    return stripSensitiveFields(user, options);
   },
 
   // ── Find by Email ─────────────────────────────────────────────────────────
@@ -182,12 +209,7 @@ export const User = {
     if (opts?.skip) results = results.slice(opts.skip);
 
     // Remove sensitive fields
-    return results.map(u => {
-      delete (u as any).password;
-      delete (u as any).emailVerificationToken;
-      delete (u as any).emailVerificationExpires;
-      return u;
-    });
+    return results.map(u => stripSensitiveFields(u));
   },
 
   // ── Count ────────────────────────────────────────────────────────────────
@@ -214,10 +236,23 @@ export const User = {
     }
     data.updatedAt = new Date();
 
-    // Hash password if being updated
-    if (data.password) {
-      const salt = await bcrypt.genSalt(10);
-      data.password = await bcrypt.hash(data.password as string, salt);
+    // Hash password once if being updated, and maintain passwordHistory
+    if (typeof data.password === 'string' && data.password.length > 0) {
+      const hashed = BCRYPT_HASH_RE.test(data.password)
+        ? data.password
+        : await bcrypt.hash(data.password, await bcrypt.genSalt(10));
+
+      let priorHashes: string[];
+      if (Array.isArray(updates.passwordHistory)) {
+        priorHashes = updates.passwordHistory;
+      } else {
+        const existingSnap = await db.collection(USERS).doc(id).get();
+        const existingUser = existingSnap.exists ? docToObject<IUser>(existingSnap) : null;
+        priorHashes = existingUser ? this.collectPasswordHashes(existingUser) : [];
+      }
+
+      data.password = hashed;
+      data.passwordHistory = Array.from(new Set([hashed, ...priorHashes])).slice(0, MAX_PASSWORD_HISTORY);
     }
     await db.collection(USERS).doc(id).update(data);
   },

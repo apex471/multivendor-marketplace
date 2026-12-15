@@ -1,5 +1,4 @@
 import { NextRequest } from 'next/server';
-import bcrypt from 'bcryptjs';
 import { User, IUser } from '@/backend/models/User';
 import { db, docToObject } from '@/backend/config/firebase';
 import {
@@ -33,10 +32,10 @@ export async function POST(req: NextRequest) {
       return sendError('Password must be at least 8 characters long.', 400);
     }
 
-    // Look up user by email or token
+    // Look up user by email or token WITH password + history for reuse validation
     let user: (IUser & { id: string }) | null = null;
     if (email) {
-      user = await User.findByEmail(email);
+      user = await User.findByEmail(email, { includePassword: true });
     }
 
     if (token) {
@@ -70,13 +69,18 @@ export async function POST(req: NextRequest) {
       return sendError('This password reset code or link has expired. Please request a new one.', 400);
     }
 
-    // Hash new password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    // Prevent reusing current or previously used passwords
+    if (await User.isPasswordReused(user, password)) {
+      return sendError(
+        'You cannot reuse a password you have used before. Please choose a different password.',
+        400
+      );
+    }
 
-    // Update user in Firestore and clear all reset credentials
+    // Pass plaintext password — User.updateOne handles hashing once and updating passwordHistory
     await User.updateOne(user.id, {
-      password: hashedPassword,
+      password,
+      passwordHistory: User.collectPasswordHashes(user),
       resetPasswordToken: undefined,
       resetPasswordCode: undefined,
       resetPasswordExpires: undefined,
