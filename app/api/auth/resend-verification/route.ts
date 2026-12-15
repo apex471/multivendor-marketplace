@@ -53,7 +53,11 @@ export async function POST(request: NextRequest) {
         emailVerificationExpires: prevExpires,
       }).catch(() => {});
       console.error('[ResendVerification] Email delivery failed for', email, ':', emailResult.error);
-      return sendError('We could not send the verification email right now. Please try again.', 503);
+      return sendError(
+        'We could not send the verification email right now. Please try again.',
+        503,
+        emailResult.error ? { reason: emailResult.error } : undefined
+      );
     }
 
     return sendSuccess({}, 'A new verification code has been sent to your inbox.');

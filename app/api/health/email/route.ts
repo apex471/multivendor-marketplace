@@ -45,7 +45,10 @@ async function inspectDns(domain: string) {
     dnsProvider: usesNetlifyDns ? 'Netlify DNS (nsone.net)' : (nameservers.join(', ') || 'Unknown'),
     usesNetlifyDns,
     hasResendDkim: flatDkimTxt.some(v => v.toLowerCase().includes('p=')),
-    hasResendSendMx: sendMx.some(m => m.exchange.toLowerCase().includes('amazonses') || m.exchange.toLowerCase().includes('resend')),
+    hasResendSendMx: sendMx.some(m => {
+      const ex = m.exchange.toLowerCase();
+      return ex.includes('amazonses') || ex.includes('resend') || ex.includes('rmta.net');
+    }),
     hasResendSendSpf: flatSendTxt.some(v => v.toLowerCase().includes('spf1')),
     rootTxt: flatRootTxt,
     dkimRecordsCount: flatDkimTxt.length,

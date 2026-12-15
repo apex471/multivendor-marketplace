@@ -1,10 +1,15 @@
-import { Resend } from 'resend';
 import nodemailer from 'nodemailer';
 
 const APP_NAME = (process.env.NEXT_PUBLIC_APP_NAME || 'CLW Marketplace').trim();
 
 function cleanEnv(val?: string): string {
   return (val || '').trim().replace(/^["']|["']$/g, '');
+}
+
+function extractEmailAddress(val?: string): string {
+  const cleaned = cleanEnv(val);
+  const bracketMatch = cleaned.match(/<([^>]+)>/);
+  return (bracketMatch ? bracketMatch[1] : cleaned).trim();
 }
 
 function isPlaceholderValue(v?: string): boolean {
@@ -36,78 +41,109 @@ interface EmailOptions {
   text?: string;
 }
 
-// ─── Priority 1: Resend SDK ───────────────────────────────────────────────────
-// For arbitrary recipients on Resend:
-//   1. Verify your domain (e.g. cluxuryworld.com) at https://resend.com/domains
-//   2. Add Resend's DKIM/SPF/MX DNS records in Netlify DNS (since NS = nsone.net)
-//   3. Set RESEND_FROM_EMAIL=noreply@cluxuryworld.com in Netlify env vars
-async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
-  const apiKey = cleanEnv(
+function getResendApiKey(): string {
+  let raw = cleanEnv(
     process.env.RESEND_API_KEY ||
     process.env.RESEND_KEY ||
-    process.env.NEXT_PUBLIC_RESEND_API_KEY
+    process.env.NEXT_PUBLIC_RESEND_API_KEY ||
+    process.env.RESEND_TOKEN
   );
+  // Guard against copying "RESEND_API_KEY=re_..." into the Netlify value box
+  if (/^[A-Z0-9_]+=/i.test(raw)) {
+    raw = raw.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '');
+  }
+  return raw;
+}
+
+// ─── Priority 1: Resend REST API ──────────────────────────────────────────────
+// Uses Resend's REST API directly (no SDK bundling quirks in serverless lambdas).
+// If RESEND_FROM_EMAIL is omitted, automatically tries noreply@<site-domain>
+// first (for verified domains) and falls back to onboarding@resend.dev.
+async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
+  const apiKey = getResendApiKey();
   if (isPlaceholderValue(apiKey)) {
-    return { sent: false, provider: 'none', error: 'RESEND_API_KEY not configured' };
+    return { sent: false, provider: 'none', error: 'RESEND_API_KEY not configured in runtime environment' };
   }
 
-  const rawFrom = cleanEnv(
+  const rawFrom = extractEmailAddress(
     process.env.RESEND_FROM_EMAIL ||
     process.env.EMAIL_FROM ||
     process.env.MAIL_FROM ||
     process.env.SMTP_FROM_EMAIL
   );
-  const fromEmail = !isPlaceholderValue(rawFrom) ? rawFrom : 'onboarding@resend.dev';
 
-  const sendWithSender = async (sender: string) => {
-    const resend = new Resend(apiKey);
-    const randomHex = Math.random().toString(36).substring(2, 15);
-    return resend.emails.send({
-      from: `${APP_NAME} <${sender}>`,
-      to: [opts.to],
-      subject: opts.subject,
-      html: opts.html,
-      text: opts.text || '',
-      headers: {
-        'X-Entity-Ref-ID': randomHex,
-        'Precedence': 'bulk',
-      },
-    });
+  // Derive default verified domain sender from NEXT_PUBLIC_APP_URL or cluxuryworld.com
+  const appHost = cleanEnv(process.env.NEXT_PUBLIC_APP_URL)
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .split('/')[0]
+    .split(':')[0];
+  const siteDomain = appHost && appHost !== 'localhost' ? appHost : 'cluxuryworld.com';
+  const defaultDomainSender = `noreply@${siteDomain}`;
+
+  const primarySender = !isPlaceholderValue(rawFrom) ? rawFrom : defaultDomainSender;
+  const senderCandidates = Array.from(
+    new Set([primarySender, defaultDomainSender, 'onboarding@resend.dev'])
+  );
+
+  const sendWithSender = async (sender: string): Promise<{ ok: boolean; error?: string }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: `${APP_NAME} <${sender}>`,
+          to: [opts.to],
+          subject: opts.subject,
+          html: opts.html,
+          ...(opts.text ? { text: opts.text } : {}),
+        }),
+        signal: controller.signal,
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = (data as { message?: string; error?: string })?.message ||
+          (data as { error?: string })?.error ||
+          `HTTP ${res.status}`;
+        return { ok: false, error: `Resend (${sender}): ${msg}` };
+      }
+      return { ok: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `Resend fetch (${sender}): ${msg}` };
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
-  try {
-    const { error } = await sendWithSender(fromEmail);
-
-    if (error) {
-      const rawMsg = (error as { message?: string }).message || JSON.stringify(error);
-      // If custom domain isn't verified yet on Resend, try onboarding@resend.dev once (delivers to Resend owner email)
-      if (fromEmail !== 'onboarding@resend.dev' && rawMsg.toLowerCase().includes('not verified')) {
-        console.warn(`[Email] Resend domain ${fromEmail} not verified yet — trying onboarding@resend.dev fallback…`);
-        const fallback = await sendWithSender('onboarding@resend.dev');
-        if (!fallback.error) {
-          console.info(`[Email] ✅ Delivered via Resend fallback (onboarding@resend.dev) to ${opts.to}`);
-          return { sent: true, provider: 'resend' };
-        }
-      }
-      const msg = `Resend API error: ${rawMsg}`;
-      console.error(`[Email] ${msg}`);
-      return { sent: false, provider: 'none', error: msg };
+  const attemptErrors: string[] = [];
+  for (const sender of senderCandidates) {
+    const res = await sendWithSender(sender);
+    if (res.ok) {
+      console.info(`[Email] ✅ Delivered via Resend (${sender}) to ${opts.to}`);
+      return { sent: true, provider: 'resend' };
     }
-
-    console.info(`[Email] ✅ Delivered via Resend (${fromEmail}) to ${opts.to}`);
-    return { sent: true, provider: 'resend' };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error('[Email] Resend SDK threw:', msg);
-    return { sent: false, provider: 'none', error: `Resend SDK: ${msg}` };
+    if (res.error) attemptErrors.push(res.error);
+    // If the API key itself is invalid/unauthorized (401/invalid key), stop immediately
+    if (res.error?.toLowerCase().includes('api key is invalid')) {
+      break;
+    }
   }
+
+  const combinedErr = attemptErrors.join(' | ') || 'Resend delivery failed';
+  console.error(`[Email] ${combinedErr}`);
+  return { sent: false, provider: 'none', error: combinedErr };
 }
 
 export function getEmailConfigSummary() {
-  const resendKey = cleanEnv(
-    process.env.RESEND_API_KEY || process.env.RESEND_KEY || process.env.NEXT_PUBLIC_RESEND_API_KEY
-  );
-  const rawFrom = cleanEnv(
+  const resendKey = getResendApiKey();
+  const rawFrom = extractEmailAddress(
     process.env.RESEND_FROM_EMAIL || process.env.EMAIL_FROM || process.env.MAIL_FROM || process.env.SMTP_FROM_EMAIL
   );
   const smtpHost = cleanEnv(process.env.SMTP_HOST || process.env.MAIL_HOST);
@@ -220,10 +256,8 @@ async function sendViaSmtp(opts: EmailOptions): Promise<EmailResult> {
 async function sendEmail(opts: EmailOptions): Promise<EmailResult> {
   const errors: string[] = [];
 
-  // ── Path 1: Resend SDK ──
-  const hasResendKey = !isPlaceholderValue(
-    process.env.RESEND_API_KEY || process.env.RESEND_KEY || process.env.NEXT_PUBLIC_RESEND_API_KEY
-  );
+  // ── Path 1: Resend API ──
+  const hasResendKey = !isPlaceholderValue(getResendApiKey());
   if (hasResendKey) {
     const result = await sendViaResend(opts);
     if (result.sent) return result;
