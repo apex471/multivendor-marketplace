@@ -14,7 +14,10 @@ export async function GET(
 ) {
   const { id } = await params;
   try {
-    const brand = await User.findById(id);
+    let brand = await User.findById(id);
+    if (!brand) {
+      brand = await User.findOne({ subdomain: id.toLowerCase() });
+    }
 
     if (!brand || brand.role !== 'brand' || brand.applicationStatus !== 'approved' || !brand.isActive) {
       return sendNotFound('Brand not found');
@@ -25,10 +28,13 @@ export async function GET(
       status:   'active',
     }, { orderBy: 'createdAt', orderDir: 'desc', limit: 50 });
 
+    const displayName = brand.storeName || `${brand.firstName} ${brand.lastName ?? ''}`.trim();
     return sendSuccess({
       brand: {
         id:          brand.id,
-        name:        `${brand.firstName} ${brand.lastName ?? ''}`.trim(),
+        name:        displayName,
+        storeName:   displayName,
+        subdomain:   brand.subdomain ?? null,
         firstName:   brand.firstName,
         lastName:    brand.lastName,
         email:       brand.email,

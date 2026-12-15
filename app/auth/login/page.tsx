@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -25,7 +25,15 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirect = searchParams.get('redirect') ?? '';
-  const { login, isLoading, error, clearError } = useAuth();
+  const { login, isLoading, error, pendingVerification, clearError } = useAuth();
+
+  useEffect(() => {
+    if (pendingVerification) {
+      router.push(
+        `/auth/verify-email/pending?email=${encodeURIComponent(pendingVerification.email)}&role=${encodeURIComponent(pendingVerification.role)}`
+      );
+    }
+  }, [pendingVerification, router]);
 
   const [formData, setFormData] = useState({ email: '', password: '', rememberMe: false });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});

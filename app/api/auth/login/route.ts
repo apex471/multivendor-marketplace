@@ -97,14 +97,17 @@ export async function POST(request: NextRequest) {
       });
       let emailSentMsg = 'A new code has been sent to your inbox.';
       try {
-        const host     = request.headers.get('host')             || 'localhost:3000';
-        const protocol = request.headers.get('x-forwarded-proto') || 'http';
-        const baseUrl  = `${protocol}://${host}`;
+        const host     = request.headers.get('x-forwarded-host') || request.headers.get('host') || 'cluxuryworld.com';
+        const protocol = request.headers.get('x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
+        const baseUrl  = (process.env.NEXT_PUBLIC_APP_URL || `${protocol}://${host}`).replace(/\/$/, '');
         const emailResult = await sendVerificationEmail(
           userSnap.email, userSnap.firstName, otp,
           userSnap.role as UserRole, baseUrl
         );
-        if (!emailResult.sent) emailSentMsg = 'Could not send a new code. Use the resend button.';
+        if (!emailResult.sent) {
+          console.error('[Login] Verification email failed for', userSnap.email, ':', emailResult.error);
+          emailSentMsg = 'Could not send a new code. Use the resend button.';
+        }
       } catch { /* non-blocking */ }
       return sendError(
         `Please verify your email before logging in. ${emailSentMsg}`,
@@ -129,6 +132,9 @@ export async function POST(request: NextRequest) {
         email:           userSnap.email,
         role:            userSnap.role,
         avatar:          userSnap.avatar || null,
+        banner:          userSnap.banner || null,
+        storeName:       userSnap.storeName || null,
+        subdomain:       userSnap.subdomain || null,
         isEmailVerified: userSnap.isEmailVerified,
       },
       token,

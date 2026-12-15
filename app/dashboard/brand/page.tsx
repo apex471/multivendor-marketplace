@@ -561,7 +561,7 @@ export default function BrandDashboard() {
                   </td>
                   <td className="py-3">
                     <button
-                      onClick={() => router.push(`/vendor/products/${p.id}`)}
+                      onClick={() => router.push(`/vendor/products/${p.id}/edit`)}
                       className="text-gold-400 hover:text-gold-300 text-xs font-semibold"
                     >
                       Edit
@@ -953,6 +953,15 @@ export default function BrandDashboard() {
               </div>
             </div>
             <div className="flex items-center gap-3">
+              {user?.id && (
+                <Link
+                  href={`/brand/${user.id}`}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-gold-600/20 hover:bg-gold-600/30 border border-gold-500/40 text-gold-300 rounded-xl text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  <span>🏪</span>
+                  <span>View Store</span>
+                </Link>
+              )}
               <Link href="/" className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-cool-gray-400 hover:text-gold-400 transition-colors">
                 ← Marketplace
               </Link>
@@ -971,12 +980,23 @@ export default function BrandDashboard() {
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
 
         {/* Brand identity strip */}
-        <div className="mb-6 p-5 bg-charcoal-900 border border-charcoal-800 rounded-2xl flex items-center gap-4">
-          <div className="w-1 h-12 bg-linear-to-b from-gold-500 to-gold-700 rounded-full shrink-0" />
-          <div>
-            <p className="text-gold-500 text-xs font-semibold tracking-widest uppercase mb-0.5">Brand Owner Portal</p>
-            <h2 className="text-xl font-display font-bold text-white">{user?.fullName || 'My Brand'}</h2>
+        <div className="mb-6 p-5 bg-charcoal-900 border border-charcoal-800 rounded-2xl flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-1 h-12 bg-linear-to-b from-gold-500 to-gold-700 rounded-full shrink-0" />
+            <div>
+              <p className="text-gold-500 text-xs font-semibold tracking-widest uppercase mb-0.5">Brand Owner Portal</p>
+              <h2 className="text-xl font-display font-bold text-white">{user?.storeName || user?.fullName || 'My Brand'}</h2>
+            </div>
           </div>
+          {user?.id && (
+            <Link
+              href={`/brand/${user.id}`}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-gold-600 hover:bg-gold-500 text-charcoal-950 rounded-xl text-xs sm:text-sm font-bold transition-colors shadow-sm"
+            >
+              <span>🏪</span>
+              <span>Open My Store Page →</span>
+            </Link>
+          )}
         </div>
 
         {/* Tabs */}

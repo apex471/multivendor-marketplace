@@ -402,6 +402,17 @@ export default function Header() {
                         <DashboardIcon size={16} className="w-4 h-4" /> Dashboard
                       </Link>
 
+                      {/* Public Store Page (for vendors & brands) */}
+                      {(user?.role === 'vendor' || user?.role === 'brand') && user?.id && (
+                        <Link
+                          href={user.role === 'brand' ? `/brand/${user.id}` : `/vendors/${user.id}`}
+                          onClick={() => setProfileMenuOpen(false)}
+                          className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-charcoal-700 dark:text-cool-gray-300 hover:bg-cool-gray-50 dark:hover:bg-charcoal-700 transition-colors"
+                        >
+                          <span className="w-4 h-4 flex items-center justify-center text-sm">🏪</span> My Store Page
+                        </Link>
+                      )}
+
                       {/* Settings */}
                       <Link
                         href="/settings"
@@ -506,6 +517,14 @@ export default function Header() {
                   >
                     <DashboardIcon size={18} className="w-4.5 h-4.5" /> Dashboard
                   </button>
+                  {(user?.role === 'vendor' || user?.role === 'brand') && user?.id && (
+                    <button
+                      onClick={() => { handleNavigation(user.role === 'brand' ? `/brand/${user.id}` : `/vendors/${user.id}`); setMobileMenuOpen(false); }}
+                      className="w-full text-left py-2 font-medium text-charcoal-700 dark:text-cool-gray-300 flex items-center gap-2"
+                    >
+                      <span className="w-4.5 h-4.5 flex items-center justify-center">🏪</span> My Store Page
+                    </button>
+                  )}
                   <button
                     onClick={() => { handleNavigation('/settings'); setMobileMenuOpen(false); }}
                     className="w-full text-left py-2 font-medium text-charcoal-700 dark:text-cool-gray-300 flex items-center gap-2"

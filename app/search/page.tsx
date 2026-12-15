@@ -70,13 +70,14 @@ function SearchContent() {
         if (json.success) {
           setSearchVendors(
             (json.data.vendors ?? []).map((v: {
-              _id: string; firstName: string; lastName: string; avatar?: string;
-              productCount?: number; rating?: number;
+              id?: string; _id?: string; name?: string; storeName?: string;
+              firstName?: string; lastName?: string; avatar?: string;
+              products?: number; productCount?: number; rating?: number;
             }) => ({
-              id:       String(v._id),
-              name:     `${v.firstName} ${v.lastName}`.trim(),
+              id:       String(v.id ?? v._id ?? ''),
+              name:     v.storeName || v.name || `${v.firstName ?? ''} ${v.lastName ?? ''}`.trim() || 'Luxury Store',
               logo:     v.avatar ?? '/images/placeholder.jpg',
-              products: v.productCount ?? 0,
+              products: v.products ?? v.productCount ?? 0,
               rating:   v.rating ?? 0,
             }))
           );
@@ -255,7 +256,7 @@ function SearchContent() {
                   {results.vendors.map((vendor) => (
                     <Link
                       key={vendor.id}
-                      href={`/vendor/${vendor.id}`}
+                      href={`/vendors/${vendor.id}`}
                       className="block bg-white dark:bg-charcoal-800 rounded-xl shadow-md p-6 hover:shadow-xl transition-all"
                     >
                       <div className="flex items-center gap-4">

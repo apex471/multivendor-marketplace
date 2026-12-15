@@ -19,6 +19,7 @@ interface AuthContextType {
   isLoading: boolean;
   isAuthenticated: boolean;
   error: string | null;
+  pendingVerification: { email: string; role: string } | null;
   login: (email: string, password: string) => Promise<boolean>;
   signup: (data: any) => Promise<boolean>;
   googleLogin: (googleToken: string) => Promise<boolean>;
@@ -44,6 +45,8 @@ function normalizeUser(backendUser: any): User {
     banner: backendUser.banner ?? undefined,
     bio: backendUser.bio ?? undefined,
     phoneNumber: backendUser.phoneNumber ?? undefined,
+    storeName: backendUser.storeName ?? undefined,
+    subdomain: backendUser.subdomain ?? undefined,
     isEmailVerified: backendUser.isEmailVerified ?? false,
   };
 }
@@ -55,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingVerification, setPendingVerification] = useState<{ email: string; role: string } | null>(null);
 
   // Rehydrate auth state from localStorage on mount
   useEffect(() => {
@@ -137,11 +141,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (email: string, password: string): Promise<boolean> => {
     try {
       setError(null);
+      setPendingVerification(null);
       setIsLoading(true);
 
       const response = await loginUser({ email, password });
 
       if (!response.success || !response.data) {
+        if (response.errors?.requiresEmailVerification === 'true') {
+          setPendingVerification({
+            email: response.errors.email || email,
+            role: response.errors.role || 'customer',
+          });
+        }
         setError(response.message || 'Login failed. Please check your credentials.');
         return false;
       }
@@ -241,6 +252,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearError = () => {
     setError(null);
+    setPendingVerification(null);
   };
 
   return (
@@ -250,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         isAuthenticated,
         error,
+        pendingVerification,
         login,
         signup,
         googleLogin,

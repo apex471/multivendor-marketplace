@@ -34,16 +34,25 @@ export async function POST(request: NextRequest) {
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const prevToken = user.emailVerificationToken;
+    const prevExpires = user.emailVerificationExpires;
+
     await User.updateOne(user.id!, {
       emailVerificationToken: otp,
       emailVerificationExpires: new Date(Date.now() + 10 * 60 * 1000),
     });
 
-    const host = request.headers.get('host') || 'localhost:3000';
-    const protocol = request.headers.get('x-forwarded-proto') || 'http';
-    const baseUrl = `${protocol}://${host}`;
+    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || 'cluxuryworld.com';
+    const protocol = request.headers.get('x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
+    const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || `${protocol}://${host}`).replace(/\/$/, '');
     const emailResult = await sendVerificationEmail(email, user.firstName, otp, user.role as UserRole, baseUrl);
     if (!emailResult.sent) {
+      // Restore previous expiration so a failed delivery doesn't lock the user in a 60s 429 cooldown
+      await User.updateOne(user.id!, {
+        emailVerificationToken: prevToken,
+        emailVerificationExpires: prevExpires,
+      }).catch(() => {});
+      console.error('[ResendVerification] Email delivery failed for', email, ':', emailResult.error);
       return sendError('We could not send the verification email right now. Please try again.', 503);
     }
 

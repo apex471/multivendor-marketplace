@@ -1,12 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
 import Header from '../../../components/common/Header';
 import Footer from '../../../components/common/Footer';
 import { useLocalization } from '@/contexts/LocalizationContext';
+import { useToast } from '@/components/common/Toast';
+import { getAuthToken } from '@/lib/api/auth';
 
 interface Product {
   id: string;
@@ -29,15 +31,38 @@ interface BrandData {
 
 export default function BrandPage() {
   const params = useParams();
+  const router = useRouter();
   const brandId = params?.id as string;
+  const { success: toastSuccess, info: toastInfo } = useToast();
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [sortBy, setSortBy] = useState<string>('featured');
+  const [isFollowing, setIsFollowing] = useState(false);
 
   const [brand, setBrand] = useState<BrandData | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const { formatPrice } = useLocalization();
+
+  const handleFollow = async () => {
+    if (!brand) return;
+    const token = getAuthToken();
+    if (!token) {
+      toastInfo('Please log in to follow brands');
+      router.push('/auth/login');
+      return;
+    }
+    const method = isFollowing ? 'DELETE' : 'POST';
+    const url = isFollowing ? `/api/follow?followingId=${brand.id}` : '/api/follow';
+    const opts: RequestInit = {
+      method,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    };
+    if (!isFollowing) opts.body = JSON.stringify({ followingId: brand.id });
+    await fetch(url, opts);
+    setIsFollowing(!isFollowing);
+    toastSuccess(isFollowing ? 'Unfollowed brand' : 'Now following brand! 🎉');
+  };
 
   useEffect(() => {
     if (!brandId) return;
@@ -138,8 +163,15 @@ export default function BrandPage() {
           )}
 
           <div className="flex flex-wrap gap-3 mt-6 justify-center">
-            <button className="px-6 py-2 bg-gold-600 text-white rounded-lg hover:bg-gold-700 transition-colors font-semibold">
-              ➕ Follow Brand
+            <button
+              onClick={handleFollow}
+              className={`px-6 py-2 rounded-lg transition-colors font-semibold ${
+                isFollowing
+                  ? 'bg-cool-gray-200 dark:bg-charcoal-700 text-charcoal-800 dark:text-white'
+                  : 'bg-gold-600 text-white hover:bg-gold-700'
+              }`}
+            >
+              {isFollowing ? '✓ Following Brand' : '➕ Follow Brand'}
             </button>
           </div>
         </div>

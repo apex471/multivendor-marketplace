@@ -23,8 +23,8 @@ export function middleware(req: NextRequest) {
 
     // if there is a subdomain and it's not the root domain or 'www'
     if (subdomain !== hostname && subdomain !== 'www') {
-      // Rewrite to our dynamic site routing
-      url.pathname = `/_sites/${subdomain}${url.pathname}`;
+      // Rewrite to our dynamic site routing (note: cannot use _sites as Next.js treats _ folders as private)
+      url.pathname = `/sites/${subdomain}${url.pathname}`;
       return NextResponse.rewrite(url);
     }
   }

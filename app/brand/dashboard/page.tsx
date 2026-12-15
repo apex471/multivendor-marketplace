@@ -124,7 +124,7 @@ export default function BrandDashboard() {
           <div className="space-y-6">
             {/* Quick Actions */}
             <div className="grid md:grid-cols-4 gap-4">
-              <Link href="/brand/products/add" className="bg-linear-to-br from-gold-600 to-gold-700 dark:from-gold-700 dark:to-gold-800 text-white rounded-xl p-6 hover:from-gold-700 hover:to-gold-800 dark:hover:from-gold-800 dark:hover:to-gold-900 transition-all shadow-lg">
+              <Link href="/vendor/products/add" className="bg-linear-to-br from-gold-600 to-gold-700 dark:from-gold-700 dark:to-gold-800 text-white rounded-xl p-6 hover:from-gold-700 hover:to-gold-800 dark:hover:from-gold-800 dark:hover:to-gold-900 transition-all shadow-lg">
                 <div className="text-3xl mb-2">➕</div>
                 <div className="font-bold">Add Product</div>
                 <div className="text-sm opacity-90">List new item</div>
@@ -134,12 +134,12 @@ export default function BrandDashboard() {
                 <div className="font-bold">Logistics</div>
                 <div className="text-sm opacity-90">Manage shipping</div>
               </Link>
-              <Link href="/brand/content/create" className="bg-white dark:bg-charcoal-800 border border-cool-gray-300 dark:border-charcoal-700 rounded-xl p-6 hover:bg-cool-gray-50 dark:hover:bg-charcoal-700">
+              <Link href="/post/create" className="bg-white dark:bg-charcoal-800 border border-cool-gray-300 dark:border-charcoal-700 rounded-xl p-6 hover:bg-cool-gray-50 dark:hover:bg-charcoal-700">
                 <div className="text-3xl mb-2">📝</div>
                 <div className="font-bold text-charcoal-900 dark:text-white">Create Post</div>
                 <div className="text-sm text-charcoal-600 dark:text-cool-gray-400">Share content</div>
               </Link>
-              <Link href="/brand/analytics" className="bg-white dark:bg-charcoal-800 border border-cool-gray-300 dark:border-charcoal-700 rounded-xl p-6 hover:bg-cool-gray-50 dark:hover:bg-charcoal-700">
+              <Link href="/dashboard/brand" className="bg-white dark:bg-charcoal-800 border border-cool-gray-300 dark:border-charcoal-700 rounded-xl p-6 hover:bg-cool-gray-50 dark:hover:bg-charcoal-700">
                 <div className="text-3xl mb-2">📊</div>
                 <div className="font-bold text-charcoal-900 dark:text-white">Analytics</div>
                 <div className="text-sm text-charcoal-600 dark:text-cool-gray-400">View insights</div>
@@ -194,7 +194,7 @@ export default function BrandDashboard() {
           <div className="bg-white dark:bg-charcoal-800 border border-cool-gray-300 dark:border-charcoal-700 rounded-xl p-6">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl font-bold text-charcoal-900 dark:text-white">Product Catalog</h2>
-              <Link href="/brand/products/add" className="px-4 py-2 bg-gold-600 text-white rounded-lg hover:bg-gold-700">
+              <Link href="/vendor/products/add" className="px-4 py-2 bg-gold-600 text-white rounded-lg hover:bg-gold-700">
                 + Add Product
               </Link>
             </div>

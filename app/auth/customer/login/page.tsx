@@ -40,7 +40,7 @@ export default function CustomerLoginPage() {
         // Unverified email — redirect to verification page with resend option
         if (data.errors?.requiresEmailVerification === 'true') {
           const email = data.errors?.email || formData.email;
-          const role = data.data?.user?.role || 'vendor';
+          const role = data.errors?.role || 'customer';
           router.push(
             `/auth/verify-email/pending?email=${encodeURIComponent(email)}&role=${role}`
           );

@@ -14,7 +14,10 @@ export async function GET(
 ) {
   const { id } = await params;
   try {
-    const vendor = await User.findById(id);
+    let vendor = await User.findById(id);
+    if (!vendor) {
+      vendor = await User.findOne({ subdomain: id.toLowerCase() });
+    }
 
     if (!vendor || !['vendor', 'brand'].includes(vendor.role) || vendor.applicationStatus !== 'approved' || !vendor.isActive) {
       return sendNotFound('Vendor not found');
@@ -28,8 +31,9 @@ export async function GET(
     return sendSuccess({
       vendor: {
         id:           vendor.id,
-        name:         `${vendor.firstName} ${vendor.lastName ?? ''}`.trim(),
+        name:         vendor.storeName || `${vendor.firstName} ${vendor.lastName ?? ''}`.trim(),
         storeName:    vendor.storeName || `${vendor.firstName} ${vendor.lastName ?? ''}`.trim(),
+        subdomain:    vendor.subdomain ?? null,
         firstName:    vendor.firstName,
         lastName:     vendor.lastName,
         email:        vendor.email,

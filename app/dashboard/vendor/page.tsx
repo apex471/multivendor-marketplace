@@ -459,6 +459,15 @@ export default function VendorDashboard() {
               </div>
             </div>
             <div className="flex items-center gap-3">
+              {user?.id && (
+                <Link
+                  href={`/vendors/${user.id}`}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-purple-300 rounded-xl text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  <span>🏪</span>
+                  <span>View Store</span>
+                </Link>
+              )}
               <Link href="/" className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-cool-gray-400 hover:text-purple-400 transition-colors">← Marketplace</Link>
               <button onClick={() => router.push('/auth/login')} className="px-4 py-2 border border-charcoal-700 hover:border-red-700/50 text-cool-gray-400 hover:text-red-400 rounded-xl text-sm font-semibold transition-colors min-h-9">Logout</button>
             </div>
@@ -468,12 +477,23 @@ export default function VendorDashboard() {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {/* Identity strip */}
-        <div className="mb-6 p-5 bg-charcoal-900 border border-charcoal-800 rounded-2xl flex items-center gap-4">
-          <div className="w-1 h-12 bg-linear-to-b from-purple-500 to-purple-700 rounded-full shrink-0" />
-          <div>
-            <p className="text-purple-400 text-xs font-semibold tracking-widest uppercase mb-0.5">Vendor Portal</p>
-            <h2 className="text-xl font-display font-bold text-white">{user?.fullName || 'My Store'}</h2>
+        <div className="mb-6 p-5 bg-charcoal-900 border border-charcoal-800 rounded-2xl flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-1 h-12 bg-linear-to-b from-purple-500 to-purple-700 rounded-full shrink-0" />
+            <div>
+              <p className="text-purple-400 text-xs font-semibold tracking-widest uppercase mb-0.5">Vendor Portal</p>
+              <h2 className="text-xl font-display font-bold text-white">{user?.storeName || user?.fullName || 'My Store'}</h2>
+            </div>
           </div>
+          {user?.id && (
+            <Link
+              href={`/vendors/${user.id}`}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors shadow-sm"
+            >
+              <span>🏪</span>
+              <span>Open My Store Page →</span>
+            </Link>
+          )}
         </div>
 
         {/* Stats Cards */}

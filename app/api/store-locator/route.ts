@@ -38,6 +38,7 @@ export async function GET(request: NextRequest) {
     if (search) {
       const lower = search.toLowerCase();
       allUsers = allUsers.filter(u =>
+        (u.storeName && u.storeName.toLowerCase().includes(lower)) ||
         u.firstName.toLowerCase().includes(lower) ||
         (u.lastName && u.lastName.toLowerCase().includes(lower)) ||
         (u.bio && u.bio.toLowerCase().includes(lower))
@@ -57,14 +58,15 @@ export async function GET(request: NextRequest) {
 
     const paginated = allUsers.slice(0, limit);
 
-    // Bulk product counts & categories
+    // Bulk product counts & categories (chunk by 30 for Firestore 'in' limit)
     const userIds = paginated.map(u => u.id!).filter(Boolean);
     const countMap = new Map<string, { count: number; categories: string[] }>();
-    
-    if (userIds.length > 0) {
+
+    for (let i = 0; i < userIds.length; i += 30) {
+      const chunk = userIds.slice(i, i + 30);
       const snap = await db.collection('products')
         .where('status', '==', 'active')
-        .where('vendorId', 'in', userIds)
+        .where('vendorId', 'in', chunk)
         .get();
       snap.docs.forEach(d => {
         const data = d.data();
@@ -87,7 +89,7 @@ export async function GET(request: NextRequest) {
 
       return {
         id:       String(u.id),
-        name:     `${u.firstName} ${u.lastName ?? ''}`.trim(),
+        name:     u.storeName || `${u.firstName} ${u.lastName ?? ''}`.trim(),
         type:     u.role as 'vendor' | 'brand',
         category: productInfo?.categories?.[0] ?? (u.role === 'brand' ? 'Brand' : 'General'),
         address:  defaultAddress?.addressLine1 ?? '',

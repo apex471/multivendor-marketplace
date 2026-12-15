@@ -14,6 +14,8 @@ export interface User {
   banner?: string;
   bio?: string;
   phoneNumber?: string;
+  storeName?: string;
+  subdomain?: string;
   isEmailVerified?: boolean;
   createdAt?: Date;
   updatedAt?: Date;

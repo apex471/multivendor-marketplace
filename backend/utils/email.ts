@@ -1,7 +1,23 @@
 import { Resend } from 'resend';
 import nodemailer from 'nodemailer';
 
-const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || 'CLW Marketplace';
+const APP_NAME = (process.env.NEXT_PUBLIC_APP_NAME || 'CLW Marketplace').trim();
+
+function cleanEnv(val?: string): string {
+  return (val || '').trim().replace(/^["']|["']$/g, '');
+}
+
+function isPlaceholderValue(v?: string): boolean {
+  const c = cleanEnv(v).toLowerCase();
+  return (
+    !c ||
+    c.startsWith('your_') ||
+    c.includes('yourdomain.com') ||
+    c.includes('example.com') ||
+    c === 'your_app_password' ||
+    c === 're_xxxxxxxxxxxx'
+  );
+}
 
 /**
  * Returned by every public send function so callers can surface
@@ -21,29 +37,22 @@ interface EmailOptions {
 }
 
 // ─── Priority 1: Resend SDK ───────────────────────────────────────────────────
-// IMPORTANT: onboarding@resend.dev (the default from) can ONLY deliver to
-// the Resend account owner's email.  For arbitrary recipients you must:
-//   1. Verify your domain at https://resend.com/domains
-//   2. Set RESEND_FROM_EMAIL=noreply@yourdomain.com in Netlify env vars
+// For arbitrary recipients on Resend:
+//   1. Verify your domain (e.g. cluxuryworld.com) at https://resend.com/domains
+//   2. Set RESEND_FROM_EMAIL=noreply@cluxuryworld.com in Netlify env vars
 async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
-    return { sent: false, provider: 'none', error: 'RESEND_API_KEY not set' };
+  const apiKey = cleanEnv(process.env.RESEND_API_KEY);
+  if (isPlaceholderValue(apiKey)) {
+    return { sent: false, provider: 'none', error: 'RESEND_API_KEY not configured' };
   }
 
-  const fromEmail = process.env.RESEND_FROM_EMAIL;
-
-  // Fail fast — onboarding@resend.dev will 403 for any non-owner recipient.
-  if (!fromEmail || fromEmail === 'onboarding@resend.dev') {
-    return {
-      sent: false,
-      provider: 'none',
-      error:
-        'RESEND_FROM_EMAIL is not set. ' +
-        'Add RESEND_FROM_EMAIL=noreply@yourdomain.com to Netlify env vars ' +
-        'after verifying your domain at https://resend.com/domains',
-    };
-  }
+  const rawFrom = cleanEnv(
+    process.env.RESEND_FROM_EMAIL ||
+    process.env.EMAIL_FROM ||
+    process.env.MAIL_FROM ||
+    process.env.SMTP_FROM_EMAIL
+  );
+  const fromEmail = !isPlaceholderValue(rawFrom) ? rawFrom : 'onboarding@resend.dev';
 
   try {
     const resend = new Resend(apiKey);
@@ -68,7 +77,7 @@ async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
       return { sent: false, provider: 'none', error: msg };
     }
 
-    console.info(`[Email] ✅ Delivered via Resend to ${opts.to}`);
+    console.info(`[Email] ✅ Delivered via Resend (${fromEmail}) to ${opts.to}`);
     return { sent: true, provider: 'resend' };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -78,42 +87,59 @@ async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
 }
 
 // ─── Priority 2: SMTP / nodemailer ───────────────────────────────────────────
-// Works with Gmail App Password, SendGrid SMTP, Mailgun SMTP, etc.
+// Works with Gmail App Password, SendGrid SMTP, Mailgun SMTP, Zoho, etc.
 // Required: SMTP_HOST, SMTP_USER, SMTP_PASSWORD
 // Optional: SMTP_PORT (default 587), SMTP_FROM_EMAIL
 async function sendViaSmtp(opts: EmailOptions): Promise<EmailResult> {
-  const host = process.env.SMTP_HOST;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASSWORD;
+  const host = cleanEnv(process.env.SMTP_HOST || process.env.MAIL_HOST) || (
+    !isPlaceholderValue(process.env.GMAIL_USER) ? 'smtp.gmail.com' : ''
+  );
+  const user = cleanEnv(
+    process.env.SMTP_USER || process.env.MAIL_USER || process.env.GMAIL_USER
+  );
+  let pass = cleanEnv(
+    process.env.SMTP_PASSWORD ||
+    process.env.SMTP_PASS ||
+    process.env.MAIL_PASS ||
+    process.env.MAIL_PASSWORD ||
+    process.env.GMAIL_APP_PASSWORD
+  );
 
-  const isPlaceholder = (v?: string) =>
-    !v || v.startsWith('your_') || v === 'your_app_password';
-
-  if (!host || isPlaceholder(user) || isPlaceholder(pass)) {
+  if (!host || isPlaceholderValue(user) || isPlaceholderValue(pass)) {
     return {
       sent: false,
       provider: 'none',
       error:
         'SMTP not configured. Set SMTP_HOST, SMTP_USER, SMTP_PASSWORD ' +
-        'in Netlify env vars (use a Gmail App Password for SMTP_PASSWORD).',
+        'in Netlify env vars (use a 16-char Gmail App Password for SMTP_PASSWORD).',
     };
   }
 
-  const port = parseInt(process.env.SMTP_PORT || '587', 10);
-  const fromEmail = process.env.SMTP_FROM_EMAIL || user || 'noreply@certifiedluxuryworld.com';
+  // Gmail App Passwords are often copied with spaces ("xxxx xxxx xxxx xxxx"); strip spaces for auth
+  if (host.toLowerCase().includes('gmail')) {
+    pass = pass.replace(/\s+/g, '');
+  }
 
-  const rawDomain = fromEmail.includes('@') ? fromEmail.split('@')[1] : 'certifiedluxuryworld.com';
+  const configuredPort = parseInt(cleanEnv(process.env.SMTP_PORT || process.env.MAIL_PORT) || '587', 10);
+  const rawFrom = cleanEnv(process.env.SMTP_FROM_EMAIL || process.env.EMAIL_FROM || process.env.MAIL_FROM);
+  // Gmail SMTP rewrites/rejects unverified custom domains; default cleanly to the authenticated SMTP user
+  const fromEmail = !isPlaceholderValue(rawFrom) ? rawFrom : user;
+
+  const rawDomain = fromEmail.includes('@') ? fromEmail.split('@')[1] : 'cluxuryworld.com';
   const fromDomain = rawDomain.replace(/[<>]/g, '').trim();
   const randomHex = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
   const messageId = `<${randomHex}@${fromDomain}>`;
 
-  try {
+  const attemptSend = async (port: number) => {
     const transporter = nodemailer.createTransport({
       host,
       port,
       secure: port === 465,
       auth: { user, pass },
       tls: { rejectUnauthorized: false },
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 10000,
     });
     await transporter.sendMail({
       from: `"${APP_NAME}" <${fromEmail}>`,
@@ -128,26 +154,47 @@ async function sendViaSmtp(opts: EmailOptions): Promise<EmailResult> {
         'X-Auto-Response-Suppress': 'OOF, AutoReply',
       },
     });
-    console.info(`[Email] ✅ Delivered via SMTP to ${opts.to}`);
+  };
+
+  try {
+    await attemptSend(configuredPort);
+    console.info(`[Email] ✅ Delivered via SMTP (port ${configuredPort}) to ${opts.to}`);
     return { sent: true, provider: 'smtp' };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
+    // Automatic fallback between 587 STARTTLS and 465 SSL if port connectivity failed
+    const fallbackPort = configuredPort === 587 ? 465 : configuredPort === 465 ? 587 : null;
+    if (fallbackPort && !msg.toLowerCase().includes('invalid login') && !msg.toLowerCase().includes('username and password not accepted')) {
+      try {
+        await attemptSend(fallbackPort);
+        console.info(`[Email] ✅ Delivered via SMTP fallback (port ${fallbackPort}) to ${opts.to}`);
+        return { sent: true, provider: 'smtp' };
+      } catch (fallbackErr: unknown) {
+        const fMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+        console.error(`[Email] SMTP error (ports ${configuredPort}/${fallbackPort}):`, fMsg);
+        return { sent: false, provider: 'none', error: `SMTP: ${fMsg}` };
+      }
+    }
     console.error('[Email] SMTP error:', msg);
     return { sent: false, provider: 'none', error: `SMTP: ${msg}` };
   }
 }
 
 async function sendEmail(opts: EmailOptions): Promise<EmailResult> {
+  const errors: string[] = [];
+
   // ── Path 1: Resend SDK ──
-  if (process.env.RESEND_API_KEY) {
+  if (!isPlaceholderValue(process.env.RESEND_API_KEY)) {
     const result = await sendViaResend(opts);
     if (result.sent) return result;
+    if (result.error) errors.push(result.error);
     console.warn(`[Email] Resend failed (${result.error}) — trying SMTP fallback…`);
   }
 
   // ── Path 2: SMTP ──
   const smtpResult = await sendViaSmtp(opts);
   if (smtpResult.sent) return smtpResult;
+  if (smtpResult.error) errors.push(smtpResult.error);
 
   // ── Path 3: Console fallback — last resort ──
   // OTP is printed clearly so it can be found in Netlify function logs.
@@ -156,6 +203,9 @@ async function sendEmail(opts: EmailOptions): Promise<EmailResult> {
   console.warn('  ❌  EMAIL NOT DELIVERED — all providers failed');
   console.warn(`  TO:      ${opts.to}`);
   console.warn(`  SUBJECT: ${opts.subject}`);
+  if (errors.length > 0) {
+    console.warn(`  REASON:  ${errors.join(' | ')}`);
+  }
   if (otpMatch) {
     console.warn(`\n  🔑  OTP CODE: ${otpMatch[1]}  ← copy from Netlify function logs`);
   }
@@ -163,19 +213,19 @@ async function sendEmail(opts: EmailOptions): Promise<EmailResult> {
   console.warn('  Fix → add ONE of these to Netlify Site Settings → Env Vars:');
   console.warn('  OPTION A — Resend (recommended):');
   console.warn('    RESEND_API_KEY    = re_xxxxxxxxxxxx');
-  console.warn('    RESEND_FROM_EMAIL = noreply@yourdomain.com  ← verified domain');
+  console.warn('    RESEND_FROM_EMAIL = noreply@cluxuryworld.com  ← verified domain');
   console.warn('  OPTION B — Gmail App Password:');
   console.warn('    SMTP_HOST         = smtp.gmail.com');
   console.warn('    SMTP_PORT         = 587');
   console.warn('    SMTP_USER         = you@gmail.com');
-  console.warn('    SMTP_PASSWORD     = xxxx xxxx xxxx xxxx  ← 16-char App Password');
+  console.warn('    SMTP_PASSWORD     = xxxxxxxxxxxxxxxx  ← 16-char App Password');
   console.warn('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
 
   const isDev = process.env.NODE_ENV !== 'production';
   return {
     sent: isDev,
     provider: 'none',
-    error: isDev ? undefined : (smtpResult.error || 'All email providers failed — check Netlify env vars'),
+    error: isDev ? undefined : (errors.join(' | ') || 'All email providers failed — check Netlify env vars'),
   };
 }
 

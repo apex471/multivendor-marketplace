@@ -36,6 +36,8 @@ export async function GET(request: NextRequest) {
         banner: user.banner || null,
         bio: user.bio || null,
         phoneNumber: user.phoneNumber || null,
+        storeName: user.storeName || null,
+        subdomain: user.subdomain || null,
         // Always return a boolean — old Firestore documents may have this field absent (undefined)
         // which serializes to missing-from-JSON and is treated as falsy on the frontend
         isEmailVerified: user.isEmailVerified ?? true,

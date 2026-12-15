@@ -29,6 +29,7 @@ export async function GET(request: NextRequest) {
     if (search) {
       const lower = search.toLowerCase();
       allBrands = allBrands.filter(b =>
+        (b.storeName && b.storeName.toLowerCase().includes(lower)) ||
         b.firstName.toLowerCase().includes(lower) ||
         (b.lastName && b.lastName.toLowerCase().includes(lower)) ||
         (b.bio && b.bio.toLowerCase().includes(lower))
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
     if (sortBy === 'oldest') {
       allBrands.sort((a, b) => (a.createdAt ? new Date(a.createdAt).getTime() : 0) - (b.createdAt ? new Date(b.createdAt).getTime() : 0));
     } else if (sortBy === 'name') {
-      allBrands.sort((a, b) => a.firstName.localeCompare(b.firstName));
+      allBrands.sort((a, b) => (a.storeName || a.firstName).localeCompare(b.storeName || b.firstName));
     } else {
       // newest
       allBrands.sort((a, b) => (b.createdAt ? new Date(b.createdAt).getTime() : 0) - (a.createdAt ? new Date(a.createdAt).getTime() : 0));
@@ -47,14 +48,15 @@ export async function GET(request: NextRequest) {
     const total = allBrands.length;
     const paginated = allBrands.slice(skip, skip + limit);
 
-    // Attach active product counts for each brand
+    // Attach active product counts for each brand (chunk by 30 for Firestore 'in' limit)
     const brandIds = paginated.map(b => b.id!).filter(Boolean);
     const countMap = new Map<string, number>();
 
-    if (brandIds.length > 0) {
+    for (let i = 0; i < brandIds.length; i += 30) {
+      const chunk = brandIds.slice(i, i + 30);
       const snap = await db.collection('products')
         .where('status', '==', 'active')
-        .where('vendorId', 'in', brandIds)
+        .where('vendorId', 'in', chunk)
         .get();
       snap.docs.forEach(d => {
         const vId = d.data().vendorId;
@@ -66,14 +68,17 @@ export async function GET(request: NextRequest) {
 
     const enriched = paginated.map((brand) => {
       const id = brand.id!;
+      const displayName = brand.storeName || `${brand.firstName} ${brand.lastName ?? ''}`.trim();
       return {
         id,
-        name:     `${brand.firstName} ${brand.lastName ?? ''}`.trim(),
-        avatar:   brand.avatar || null,
-        banner:   brand.banner || null,
-        bio:      brand.bio    || '',
-        products: countMap.get(id) || 0,
-        joinedAt: brand.createdAt,
+        name:      displayName,
+        storeName: displayName,
+        subdomain: brand.subdomain || null,
+        avatar:    brand.avatar || null,
+        banner:    brand.banner || null,
+        bio:       brand.bio    || '',
+        products:  countMap.get(id) || 0,
+        joinedAt:  brand.createdAt,
       };
     });
 
