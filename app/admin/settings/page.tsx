@@ -31,7 +31,23 @@ const DEFAULT: Settings = {
   freeShippingThreshold: 100, defaultShippingCost: 9.99, internationalShipping: true,
 };
 
-type Tab = 'general' | 'payments' | 'shipping';
+type Tab = 'general' | 'payments' | 'shipping' | 'email';
+
+interface EmailHealthReport {
+  config?: Record<string, string>;
+  dns?: {
+    domain: string;
+    nameservers: string[];
+    dnsProvider: string;
+    usesNetlifyDns: boolean;
+    hasResendDkim: boolean;
+    hasResendSendMx: boolean;
+    hasResendSendSpf: boolean;
+  };
+  sent?: boolean;
+  provider?: string;
+  error?: string;
+}
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<Settings>(DEFAULT);
@@ -40,6 +56,45 @@ export default function SettingsPage() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [tab, setTab] = useState<Tab>('general');
+  const [emailReport, setEmailReport] = useState<EmailHealthReport | null>(null);
+  const [emailChecking, setEmailChecking] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState('certifiedluxuryworld@gmail.com');
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
+
+  const checkEmailDiagnostics = async () => {
+    setEmailChecking(true);
+    try {
+      const res = await fetch('/api/health/email', {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const json = await res.json();
+      setEmailReport(json);
+    } catch {
+      showToast('Failed to inspect email configuration');
+    } finally {
+      setEmailChecking(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    if (!testEmailTo.trim()) return;
+    setSendingTestEmail(true);
+    try {
+      const res = await fetch('/api/health/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({ to: testEmailTo.trim() }),
+      });
+      const json = await res.json();
+      setEmailReport(json);
+      if (json.sent) showToast('✅ Test email sent successfully!');
+      else showToast(json.error || 'Email send failed — see diagnostics below');
+    } catch {
+      showToast('Failed to send test email');
+    } finally {
+      setSendingTestEmail(false);
+    }
+  };
 
   const getToken = () => typeof window !== 'undefined' ? localStorage.getItem('adminToken') : null;
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 3000); };
@@ -108,10 +163,10 @@ export default function SettingsPage() {
 
       {/* Tabs */}
       <div className="flex gap-1 bg-charcoal-800 border border-charcoal-700 rounded-xl p-1 mb-6">
-        {(['general', 'payments', 'shipping'] as Tab[]).map(t => (
-          <button key={t} onClick={() => setTab(t)}
+        {(['general', 'payments', 'shipping', 'email'] as Tab[]).map(t => (
+          <button key={t} onClick={() => { setTab(t); if (t === 'email' && !emailReport) checkEmailDiagnostics(); }}
             className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-all capitalize ${tab === t ? 'bg-gold-600 text-white' : 'text-cool-gray-400 hover:text-white'}`}>
-            {t}
+            {t === 'email' ? 'Email & DNS' : t}
           </button>
         ))}
       </div>
@@ -173,6 +228,102 @@ export default function SettingsPage() {
             <Field label="Default Shipping Cost ($)" field="defaultShippingCost" type="number" placeholder="9.99" />
             <ToggleRow label="International Shipping" desc="Enable shipping to international addresses" field="internationalShipping" />
           </>
+        )}
+        {tab === 'email' && (
+          <div className="space-y-4">
+            <div className="bg-charcoal-800 border border-charcoal-700 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-white">Live Email &amp; DNS Diagnostics</h2>
+                  <p className="text-xs text-cool-gray-400 mt-0.5">Verify Resend keys, sender address, and live Netlify/Namecheap DNS propagation.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={checkEmailDiagnostics}
+                  disabled={emailChecking}
+                  className="px-3.5 py-2 bg-charcoal-700 hover:bg-charcoal-600 text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-50"
+                >
+                  {emailChecking ? 'Checking…' : '↻ Refresh Check'}
+                </button>
+              </div>
+
+              {emailReport?.config && (
+                <div className="grid sm:grid-cols-3 gap-3 text-xs">
+                  {Object.entries(emailReport.config).map(([k, v]) => (
+                    <div key={k} className="p-3 rounded-lg bg-charcoal-700/70 border border-charcoal-600">
+                      <div className="text-cool-gray-400 font-mono text-[10px] mb-1">{k}</div>
+                      <div className="text-white font-semibold break-all">{v}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {emailReport?.dns && (
+                <div className="p-4 rounded-xl bg-charcoal-900/70 border border-charcoal-700 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-gold-400">DNS Status for {emailReport.dns.domain}</span>
+                    <span className="text-cool-gray-400">DNS Host: <strong className="text-white">{emailReport.dns.dnsProvider}</strong></span>
+                  </div>
+                  {emailReport.dns.usesNetlifyDns && (!emailReport.dns.hasResendDkim || !emailReport.dns.hasResendSendMx || !emailReport.dns.hasResendSendSpf) && (
+                    <div className="p-3 rounded-lg bg-amber-900/30 border border-amber-600/40 text-amber-200 leading-relaxed">
+                      <strong>⚠️ Important:</strong> Your domain nameservers point to <strong>Netlify DNS ({emailReport.dns.nameservers.join(', ')})</strong>, so DNS records added in Namecheap are ignored. Add Resend&apos;s DNS records inside <strong>Netlify Dashboard → Domains → {emailReport.dns.domain} → DNS records</strong>.
+                    </div>
+                  )}
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <div className="p-2.5 rounded-lg bg-charcoal-800 border border-charcoal-700">
+                      <div className="text-cool-gray-500 text-[10px]">Resend DKIM</div>
+                      <div className={emailReport.dns.hasResendDkim ? 'text-green-400 font-bold' : 'text-red-400 font-bold'}>
+                        {emailReport.dns.hasResendDkim ? '✅ Verified' : '❌ Missing'}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-charcoal-800 border border-charcoal-700">
+                      <div className="text-cool-gray-500 text-[10px]">Resend SPF (send)</div>
+                      <div className={emailReport.dns.hasResendSendSpf ? 'text-green-400 font-bold' : 'text-red-400 font-bold'}>
+                        {emailReport.dns.hasResendSendSpf ? '✅ Verified' : '❌ Missing'}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-charcoal-800 border border-charcoal-700">
+                      <div className="text-cool-gray-500 text-[10px]">Resend MX (send)</div>
+                      <div className={emailReport.dns.hasResendSendMx ? 'text-green-400 font-bold' : 'text-red-400 font-bold'}>
+                        {emailReport.dns.hasResendSendMx ? '✅ Verified' : '❌ Missing'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-charcoal-700">
+                <label className="block text-xs font-semibold text-cool-gray-400 mb-1.5">Send Live Test Email</label>
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={testEmailTo}
+                    onChange={e => setTestEmailTo(e.target.value)}
+                    placeholder="recipient@example.com"
+                    className="flex-1 px-4 py-2.5 bg-charcoal-700 border border-charcoal-600 text-white rounded-lg text-sm outline-none focus:ring-2 focus:ring-gold-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSendTestEmail}
+                    disabled={sendingTestEmail}
+                    className="px-4 py-2.5 bg-gold-600 hover:bg-gold-500 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {sendingTestEmail ? 'Sending…' : 'Send Test Email'}
+                  </button>
+                </div>
+                {emailReport?.error && (
+                  <div className="mt-3 p-3 rounded-lg bg-red-900/30 border border-red-700/50 text-red-300 text-xs break-words">
+                    <strong>Provider Response:</strong> {emailReport.error}
+                  </div>
+                )}
+                {emailReport?.sent && (
+                  <div className="mt-3 p-3 rounded-lg bg-green-900/30 border border-green-700/50 text-green-300 text-xs">
+                    ✅ Delivered successfully via <strong>{emailReport.provider}</strong>!
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         )}
       </div>
 

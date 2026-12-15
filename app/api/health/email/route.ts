@@ -1,22 +1,82 @@
 /**
- * POST /api/health/email
- * Admin-only diagnostic endpoint — sends a real test email and reports the result.
- * Use this to verify your email provider config without going through signup.
+ * GET /api/health/email  — Admin-only live email config + DNS diagnostic report
+ * POST /api/health/email — Admin-only test email sender + DNS report
  *
- * Request body: { "to": "you@example.com" }
  * Authorization: Bearer <admin JWT>
  */
 import { NextRequest, NextResponse } from 'next/server';
+import dns from 'node:dns/promises';
 import { verifyToken } from '@/backend/utils/jwt';
-import { sendTestEmail } from '@/backend/utils/email';
+import { sendTestEmail, getEmailConfigSummary } from '@/backend/utils/email';
 
-export async function POST(req: NextRequest) {
-  // Always require admin auth — we don't want this callable by anyone
+function requireAdmin(req: NextRequest) {
   const auth = req.headers.get('Authorization') ?? '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
   const payload = token ? verifyToken(token) : null;
+  if (!payload || payload.role !== 'admin') return null;
+  return payload;
+}
 
-  if (!payload || payload.role !== 'admin') {
+async function inspectDns(domain: string) {
+  const safeResolve = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+    try {
+      return await fn();
+    } catch {
+      return fallback;
+    }
+  };
+
+  const [nameservers, rootTxt, dkimTxt, sendMx, sendTxt] = await Promise.all([
+    safeResolve(() => dns.resolveNs(domain), []),
+    safeResolve(() => dns.resolveTxt(domain), []),
+    safeResolve(() => dns.resolveTxt(`resend._domainkey.${domain}`), []),
+    safeResolve(() => dns.resolveMx(`send.${domain}`), []),
+    safeResolve(() => dns.resolveTxt(`send.${domain}`), []),
+  ]);
+
+  const flatRootTxt = rootTxt.map(r => r.join(''));
+  const flatDkimTxt = dkimTxt.map(r => r.join(''));
+  const flatSendTxt = sendTxt.map(r => r.join(''));
+  const usesNetlifyDns = nameservers.some(ns => ns.toLowerCase().includes('nsone.net') || ns.toLowerCase().includes('netlify'));
+
+  return {
+    domain,
+    nameservers,
+    dnsProvider: usesNetlifyDns ? 'Netlify DNS (nsone.net)' : (nameservers.join(', ') || 'Unknown'),
+    usesNetlifyDns,
+    hasResendDkim: flatDkimTxt.some(v => v.toLowerCase().includes('p=')),
+    hasResendSendMx: sendMx.some(m => m.exchange.toLowerCase().includes('amazonses') || m.exchange.toLowerCase().includes('resend')),
+    hasResendSendSpf: flatSendTxt.some(v => v.toLowerCase().includes('spf1')),
+    rootTxt: flatRootTxt,
+    dkimRecordsCount: flatDkimTxt.length,
+  };
+}
+
+export async function GET(req: NextRequest) {
+  if (!requireAdmin(req)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  const summary = getEmailConfigSummary();
+  const domain =
+    summary.resendFromEmail && summary.resendFromEmail.includes('@')
+      ? summary.resendFromEmail.split('@')[1]
+      : 'cluxuryworld.com';
+
+  const dnsReport = await inspectDns(domain);
+
+  return NextResponse.json({
+    config: {
+      RESEND_API_KEY: summary.resendConfigured ? '✅ set' : '❌ MISSING',
+      RESEND_FROM_EMAIL: summary.resendFromEmail || '⚠️ not set (using onboarding@resend.dev — owner email only)',
+      SMTP_CONFIGURED: summary.smtpConfigured ? `✅ set (${summary.smtpHost})` : '❌ not set',
+    },
+    dns: dnsReport,
+  });
+}
+
+export async function POST(req: NextRequest) {
+  if (!requireAdmin(req)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -30,16 +90,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Collect config state for the report
-  const config = {
-    RESEND_API_KEY: process.env.RESEND_API_KEY ? '✅ set' : '❌ MISSING',
-    RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL || '❌ MISSING (set to noreply@yourdomain.com)',
-    SMTP_HOST: process.env.SMTP_HOST || '❌ not set',
-    SMTP_USER: process.env.SMTP_USER?.startsWith('your_') ? '❌ placeholder' : (process.env.SMTP_USER ? '✅ set' : '❌ not set'),
-    SMTP_PASSWORD: process.env.SMTP_PASSWORD === 'your_app_password' ? '❌ placeholder' : (process.env.SMTP_PASSWORD ? '✅ set' : '❌ not set'),
-  };
+  const summary = getEmailConfigSummary();
+  const domain =
+    summary.resendFromEmail && summary.resendFromEmail.includes('@')
+      ? summary.resendFromEmail.split('@')[1]
+      : 'cluxuryworld.com';
 
-  const result = await sendTestEmail(to);
+  const [result, dnsReport] = await Promise.all([
+    sendTestEmail(to),
+    inspectDns(domain),
+  ]);
 
   return NextResponse.json(
     {
@@ -47,12 +107,12 @@ export async function POST(req: NextRequest) {
       provider: result.provider,
       to,
       ...(result.error ? { error: result.error } : {}),
-      config,
-      instructions: result.sent
-        ? 'Email delivered successfully.'
-        : 'Delivery failed. Set one of the following in Netlify Site Settings → Environment Variables:\n' +
-          'OPTION A (Resend): RESEND_API_KEY + RESEND_FROM_EMAIL=noreply@yourdomain.com\n' +
-          'OPTION B (Gmail): SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USER=you@gmail.com, SMTP_PASSWORD=<16-char App Password>',
+      config: {
+        RESEND_API_KEY: summary.resendConfigured ? '✅ set' : '❌ MISSING',
+        RESEND_FROM_EMAIL: summary.resendFromEmail || '⚠️ not set (using onboarding@resend.dev)',
+        SMTP_CONFIGURED: summary.smtpConfigured ? `✅ set (${summary.smtpHost})` : '❌ not set',
+      },
+      dns: dnsReport,
     },
     { status: result.sent ? 200 : 503 }
   );

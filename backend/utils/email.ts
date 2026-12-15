@@ -39,9 +39,14 @@ interface EmailOptions {
 // ─── Priority 1: Resend SDK ───────────────────────────────────────────────────
 // For arbitrary recipients on Resend:
 //   1. Verify your domain (e.g. cluxuryworld.com) at https://resend.com/domains
-//   2. Set RESEND_FROM_EMAIL=noreply@cluxuryworld.com in Netlify env vars
+//   2. Add Resend's DKIM/SPF/MX DNS records in Netlify DNS (since NS = nsone.net)
+//   3. Set RESEND_FROM_EMAIL=noreply@cluxuryworld.com in Netlify env vars
 async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
-  const apiKey = cleanEnv(process.env.RESEND_API_KEY);
+  const apiKey = cleanEnv(
+    process.env.RESEND_API_KEY ||
+    process.env.RESEND_KEY ||
+    process.env.NEXT_PUBLIC_RESEND_API_KEY
+  );
   if (isPlaceholderValue(apiKey)) {
     return { sent: false, provider: 'none', error: 'RESEND_API_KEY not configured' };
   }
@@ -54,11 +59,11 @@ async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
   );
   const fromEmail = !isPlaceholderValue(rawFrom) ? rawFrom : 'onboarding@resend.dev';
 
-  try {
+  const sendWithSender = async (sender: string) => {
     const resend = new Resend(apiKey);
     const randomHex = Math.random().toString(36).substring(2, 15);
-    const { error } = await resend.emails.send({
-      from: `${APP_NAME} <${fromEmail}>`,
+    return resend.emails.send({
+      from: `${APP_NAME} <${sender}>`,
       to: [opts.to],
       subject: opts.subject,
       html: opts.html,
@@ -68,11 +73,23 @@ async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
         'Precedence': 'bulk',
       },
     });
+  };
+
+  try {
+    const { error } = await sendWithSender(fromEmail);
 
     if (error) {
-      const msg = `Resend API error: ${
-        (error as { message?: string }).message || JSON.stringify(error)
-      }`;
+      const rawMsg = (error as { message?: string }).message || JSON.stringify(error);
+      // If custom domain isn't verified yet on Resend, try onboarding@resend.dev once (delivers to Resend owner email)
+      if (fromEmail !== 'onboarding@resend.dev' && rawMsg.toLowerCase().includes('not verified')) {
+        console.warn(`[Email] Resend domain ${fromEmail} not verified yet — trying onboarding@resend.dev fallback…`);
+        const fallback = await sendWithSender('onboarding@resend.dev');
+        if (!fallback.error) {
+          console.info(`[Email] ✅ Delivered via Resend fallback (onboarding@resend.dev) to ${opts.to}`);
+          return { sent: true, provider: 'resend' };
+        }
+      }
+      const msg = `Resend API error: ${rawMsg}`;
       console.error(`[Email] ${msg}`);
       return { sent: false, provider: 'none', error: msg };
     }
@@ -84,6 +101,26 @@ async function sendViaResend(opts: EmailOptions): Promise<EmailResult> {
     console.error('[Email] Resend SDK threw:', msg);
     return { sent: false, provider: 'none', error: `Resend SDK: ${msg}` };
   }
+}
+
+export function getEmailConfigSummary() {
+  const resendKey = cleanEnv(
+    process.env.RESEND_API_KEY || process.env.RESEND_KEY || process.env.NEXT_PUBLIC_RESEND_API_KEY
+  );
+  const rawFrom = cleanEnv(
+    process.env.RESEND_FROM_EMAIL || process.env.EMAIL_FROM || process.env.MAIL_FROM || process.env.SMTP_FROM_EMAIL
+  );
+  const smtpHost = cleanEnv(process.env.SMTP_HOST || process.env.MAIL_HOST);
+  const smtpUser = cleanEnv(process.env.SMTP_USER || process.env.MAIL_USER || process.env.GMAIL_USER);
+  const smtpPass = cleanEnv(
+    process.env.SMTP_PASSWORD || process.env.SMTP_PASS || process.env.MAIL_PASS || process.env.GMAIL_APP_PASSWORD
+  );
+  return {
+    resendConfigured: !isPlaceholderValue(resendKey),
+    resendFromEmail: !isPlaceholderValue(rawFrom) ? rawFrom : null,
+    smtpConfigured: Boolean(smtpHost && !isPlaceholderValue(smtpUser) && !isPlaceholderValue(smtpPass)),
+    smtpHost: smtpHost || null,
+  };
 }
 
 // ─── Priority 2: SMTP / nodemailer ───────────────────────────────────────────
@@ -184,7 +221,10 @@ async function sendEmail(opts: EmailOptions): Promise<EmailResult> {
   const errors: string[] = [];
 
   // ── Path 1: Resend SDK ──
-  if (!isPlaceholderValue(process.env.RESEND_API_KEY)) {
+  const hasResendKey = !isPlaceholderValue(
+    process.env.RESEND_API_KEY || process.env.RESEND_KEY || process.env.NEXT_PUBLIC_RESEND_API_KEY
+  );
+  if (hasResendKey) {
     const result = await sendViaResend(opts);
     if (result.sent) return result;
     if (result.error) errors.push(result.error);
