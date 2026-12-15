@@ -801,20 +801,20 @@ export async function sendPasswordResetEmail(opts: {
     </div>
     <div class="body">
       <p>Hello <strong>${firstName}</strong>,</p>
-      <p>We received a request to reset the password for your ${APP_NAME} account. Click the secure button below to set a new password:</p>
+      <p>We received a request to reset the password for your ${APP_NAME} account. ${code ? 'Enter the 6-digit verification code below on the password reset page, or click the secure button:' : 'Click the secure button below to set a new password:'}</p>
       
+      ${code ? `
+      <div class="code-box">
+        <p style="font-size: 12px; text-transform: uppercase; letter-spacing: 1.5px; color: #6b7280; margin: 0 0 8px;">Your 6-Digit Verification Code</p>
+        <p class="code">${code}</p>
+      </div>` : ''}
+
       <div style="text-align: center;">
         <a href="${resetLink}" class="btn">Reset My Password &rarr;</a>
       </div>
 
-      ${code ? `
-      <p style="text-align:center; font-size: 13px; color: #6b7280; margin-top: 20px;">Or use this verification code:</p>
-      <div class="code-box">
-        <p class="code">${code}</p>
-      </div>` : ''}
-
       <div class="security-note">
-        <strong>🔒 Security Notice:</strong> This link is valid for <strong>1 hour</strong>. If you did not request a password reset, you can safely ignore this email — your account remains completely secure.
+        <strong>🔒 Security Notice:</strong> This verification code and reset link are valid for <strong>1 hour</strong>. If you did not request a password reset, you can safely ignore this email — your account remains completely secure.
       </div>
     </div>
     <div class="footer">
@@ -825,7 +825,7 @@ export async function sendPasswordResetEmail(opts: {
 </body>
 </html>`;
 
-  const text = `Hello ${firstName},\n\nWe received a request to reset your password for ${APP_NAME}.\n\nReset your password here: ${resetLink}\n\n${code ? `Your verification code is: ${code}\n\n` : ''}This link will expire in 1 hour.\n\nIf you did not request this, please ignore this email.`;
+  const text = `Hello ${firstName},\n\nWe received a request to reset your password for ${APP_NAME}.\n\n${code ? `Your 6-digit verification code is: ${code}\n\n` : ''}Or reset your password directly using this link: ${resetLink}\n\nThis code and link will expire in 1 hour.\n\nIf you did not request this, please ignore this email.`;
 
   return sendEmail({ to, subject, html, text });
 }

@@ -55,26 +55,38 @@ export async function POST(req: NextRequest) {
     const pin = Math.floor(100000 + Math.random() * 900000).toString();
     const expires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 
-    // Save token and expiration in Firestore
+    // Save token, 6-digit OTP code, and expiration in Firestore
     await User.updateOne(user.id, {
       resetPasswordToken: token,
+      resetPasswordCode: pin,
       resetPasswordExpires: expires,
     });
 
-    // Derive root app URL from request or environment
-    const origin = req.nextUrl.origin || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+    // Derive root app URL from forwarded host/env so links never point to localhost in production
+    const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || 'cluxuryworld.com';
+    const protocol = req.headers.get('x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
+    const origin = (process.env.NEXT_PUBLIC_APP_URL || `${protocol}://${host}`).replace(/\/$/, '');
     const resetLink = `${origin}/auth/reset-password?token=${token}&email=${encodeURIComponent(user.email)}${role ? `&role=${role}` : ''}`;
 
-    await sendPasswordResetEmail({
+    const emailResult = await sendPasswordResetEmail({
       to: user.email,
       firstName: user.firstName,
       resetLink,
       code: pin,
     });
 
+    if (!emailResult.sent) {
+      console.error('[Forgot Password] Email delivery failed for', user.email, ':', emailResult.error);
+      return sendError(
+        'We could not send the password reset email right now. Please try again.',
+        503,
+        emailResult.error ? { reason: emailResult.error } : undefined
+      );
+    }
+
     return sendSuccess(
       { sent: true },
-      'If an account exists with that email, a password reset link has been sent.'
+      'If an account exists with that email, a 6-digit verification code and password reset link have been sent.'
     );
   } catch (err) {
     console.error('[Forgot Password Error]', err);

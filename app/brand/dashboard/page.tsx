@@ -1,6 +1,6 @@
 'use client';
 
-import { getAuthToken, clearAuthToken } from '@/lib/api/auth';
+import { getAuthToken, clearAuthToken, getStoredUser } from '@/lib/api/auth';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -16,9 +16,14 @@ export default function BrandDashboard() {
     engagement: 0,
   });
 
-  // Auth guard
+  // Auth & email verification guard
   useEffect(() => {
-    if (!getAuthToken()) router.replace('/auth/brand/login');
+    const token = getAuthToken();
+    if (!token) { router.replace('/auth/brand/login'); return; }
+    const stored = getStoredUser();
+    if (stored?.isEmailVerified === false) {
+      router.replace(`/auth/verify-email/pending?email=${encodeURIComponent(stored.email)}&role=brand`);
+    }
   }, [router]);
 
   const handleLogout = () => {
@@ -32,6 +37,11 @@ export default function BrandDashboard() {
     fetch('/api/dashboard/brand', { headers: { Authorization: `Bearer ${authToken}` } })
       .then(r => r.json())
       .then(d => {
+        if (d.errors?.requiresEmailVerification === 'true' || d.data?.profile?.isEmailVerified === false) {
+          const email = d.errors?.email || d.data?.profile?.email || getStoredUser()?.email || '';
+          router.replace(`/auth/verify-email/pending?email=${encodeURIComponent(email)}&role=brand`);
+          return;
+        }
         if (d.success) {
           const p = d.data.profile;
           const s = d.data.stats;
@@ -44,7 +54,7 @@ export default function BrandDashboard() {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [router]);
 
   return (
     <div className="min-h-screen bg-white dark:bg-charcoal-900">

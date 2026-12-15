@@ -198,6 +198,10 @@ export default function BrandSettingsPage() {
     const token = getAuthToken();
     if (!token) { router.replace('/auth/brand/login'); return; }
     const u = getStoredUser();
+    if (u?.isEmailVerified === false) {
+      router.replace(`/auth/verify-email/pending?email=${encodeURIComponent(u.email)}&role=brand`);
+      return;
+    }
     if (u) {
       setStoreData({
         firstName: u.firstName || '',
@@ -213,6 +217,10 @@ export default function BrandSettingsPage() {
       .then(d => {
         if (d.success && d.data?.user) {
           const u2 = d.data.user;
+          if (u2.isEmailVerified === false) {
+            router.replace(`/auth/verify-email/pending?email=${encodeURIComponent(u2.email)}&role=brand`);
+            return;
+          }
           setStoreData(prev => ({
             ...prev,
             firstName: u2.firstName || prev.firstName,

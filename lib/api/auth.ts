@@ -37,7 +37,7 @@ export interface AuthResponse {
       avatar?: string;
       isEmailVerified?: boolean;
     };
-    token: string;
+    token?: string;
     requiresEmailVerification?: boolean;
   };
   errors?: Record<string, string>;

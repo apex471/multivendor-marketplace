@@ -42,6 +42,7 @@ export interface IUser {
   emailVerificationToken?: string;
   emailVerificationExpires?: Date;
   resetPasswordToken?: string;
+  resetPasswordCode?: string;
   resetPasswordExpires?: Date;
   applicationStatus: 'none' | 'pending' | 'approved' | 'rejected';
   applicationNotes?: string;

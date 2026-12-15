@@ -15,6 +15,13 @@ export async function GET(request: NextRequest) {
   try {
     const brand = await User.findById(decoded.userId);
     if (!brand || brand.role !== 'brand') return sendError('Access denied', 403);
+    if (brand.isEmailVerified === false) {
+      return sendError(
+        'Please verify your email address before accessing your brand dashboard.',
+        403,
+        { requiresEmailVerification: 'true', email: brand.email, role: brand.role }
+      );
+    }
 
     const brandId = decoded.userId;
 
@@ -38,6 +45,7 @@ export async function GET(request: NextRequest) {
         firstName: brand.firstName,
         lastName: brand.lastName,
         email: brand.email,
+        isEmailVerified: brand.isEmailVerified ?? true,
         applicationStatus: brand.applicationStatus,
         isActive: brand.isActive,
         createdAt: brand.createdAt,

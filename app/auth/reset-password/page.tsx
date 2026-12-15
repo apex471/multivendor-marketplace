@@ -6,13 +6,17 @@ import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Header from '@/components/common/Header';
 import Footer from '@/components/common/Footer';
+import PasswordResetOtpForm from '@/components/auth/PasswordResetOtpForm';
 
 function ResetPasswordContent() {
-  const router = useRouter();
+  const _router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get('token') || '';
+  const codeParam = searchParams.get('code') || '';
   const email = searchParams.get('email') || '';
   const role = searchParams.get('role') || '';
+
+  const [useCodeMode, setUseCodeMode] = useState(!token);
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -84,6 +88,8 @@ function ResetPasswordContent() {
         <p className="text-sm text-cool-gray-500 dark:text-cool-gray-400 mt-2">
           {success
             ? 'Your password has been securely updated. You can now log in.'
+            : !token || useCodeMode
+            ? 'Enter your email, the 6-digit verification code sent to your inbox, and your new password.'
             : 'Enter and confirm your new secure password below.'}
         </p>
       </div>
@@ -104,19 +110,25 @@ function ResetPasswordContent() {
             Sign In with New Password &rarr;
           </Link>
         </div>
-      ) : !token ? (
-        <div className="space-y-6 text-center">
-          <div className="p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl">
-            <p className="text-sm text-amber-800 dark:text-amber-200 font-medium">
-              Invalid or missing reset link. Please submit a new password reset request.
-            </p>
-          </div>
-          <Link
-            href="/auth/forgot-password"
-            className="block w-full py-3.5 px-4 bg-gold-600 hover:bg-gold-700 text-white rounded-xl text-sm font-semibold transition-colors shadow-md shadow-gold-600/20"
-          >
-            Request New Reset Link
-          </Link>
+      ) : !token || useCodeMode ? (
+        <div className="space-y-4">
+          <PasswordResetOtpForm
+            initialEmail={email}
+            initialCode={codeParam}
+            role={role}
+            loginLink={loginLink}
+          />
+          {token && (
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => setUseCodeMode(false)}
+                className="text-xs font-semibold text-cool-gray-500 dark:text-cool-gray-400 hover:underline"
+              >
+                Use reset link token instead
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-5">
@@ -188,13 +200,24 @@ function ResetPasswordContent() {
             )}
           </button>
 
-          <div className="text-center pt-2">
-            <Link
-              href={loginLink}
-              className="text-xs font-semibold text-gold-600 dark:text-gold-400 hover:underline"
-            >
-              &larr; Cancel and return to Sign In
-            </Link>
+          <div className="text-center pt-2 space-y-2">
+            <div>
+              <button
+                type="button"
+                onClick={() => setUseCodeMode(true)}
+                className="text-xs font-semibold text-charcoal-600 dark:text-cool-gray-300 hover:underline"
+              >
+                Or enter your 6-digit verification code instead
+              </button>
+            </div>
+            <div>
+              <Link
+                href={loginLink}
+                className="text-xs font-semibold text-gold-600 dark:text-gold-400 hover:underline"
+              >
+                &larr; Cancel and return to Sign In
+              </Link>
+            </div>
           </div>
         </form>
       )}

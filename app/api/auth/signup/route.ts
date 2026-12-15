@@ -1,6 +1,5 @@
 import { NextRequest } from 'next/server';
 import { User, UserRole } from '@/backend/models/User';
-import { generateToken } from '@/backend/utils/jwt';
 import { validateSignupInput, sanitizeInput } from '@/backend/utils/validation';
 import { sendVerificationEmail, sendAdminNotificationEmail } from '@/backend/utils/email';
 import { ReferralCode } from '@/backend/models/ReferralCode';
@@ -120,8 +119,6 @@ export async function POST(request: NextRequest) {
       console.error('[Signup] Unexpected email error:', emailErr);
     }
 
-    const token = generateToken(newUser.id!, newUser.email, newUser.role);
-
     // Notify admin asynchronously
     sendAdminNotificationEmail({
       subject: `👤 New User Registration: ${newUser.email}`,
@@ -147,7 +144,6 @@ export async function POST(request: NextRequest) {
           avatar: newUser.avatar || null,
           isEmailVerified: false,
         },
-        token,
         requiresEmailVerification: true,
         emailSent,
         ...(emailSent ? {} : { emailWarning: emailError || 'Verification email could not be sent.' }),

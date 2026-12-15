@@ -158,7 +158,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const normalizedUser = normalizeUser(response.data.user);
-      storeAuthToken(response.data.token);
+      if (response.data.token) storeAuthToken(response.data.token);
       storeUser(normalizedUser);
       setUser(normalizedUser);
       setIsAuthenticated(true);
@@ -191,6 +191,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const normalizedUser = normalizeUser(response.data.user);
+      if (
+        response.data.requiresEmailVerification ||
+        normalizedUser.isEmailVerified === false ||
+        !response.data.token
+      ) {
+        setPendingVerification({
+          email: normalizedUser.email,
+          role: normalizedUser.role,
+        });
+        setError(null);
+        return false;
+      }
+
       storeAuthToken(response.data.token);
       storeUser(normalizedUser);
       setUser(normalizedUser);
@@ -219,7 +232,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const normalizedUser = normalizeUser(response.data.user);
-      storeAuthToken(response.data.token);
+      if (response.data.token) storeAuthToken(response.data.token);
       storeUser(normalizedUser);
       setUser(normalizedUser);
       setIsAuthenticated(true);

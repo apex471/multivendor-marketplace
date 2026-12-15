@@ -12,11 +12,21 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const token = (body.token || '').trim();
+    const code = (body.code || '').trim();
     const email = (body.email || '').trim().toLowerCase();
     const password = body.password || '';
 
-    if (!token) {
-      return sendError('Invalid or missing password reset token.', 400);
+    if (!token && !code) {
+      return sendError('Please enter your 6-digit verification code or use the password reset link.', 400);
+    }
+
+    if (code && !token) {
+      if (!email || !email.includes('@')) {
+        return sendError('A valid email address is required when resetting with a verification code.', 400);
+      }
+      if (!/^\d{6}$/.test(code)) {
+        return sendError('Please enter a valid 6-digit verification code.', 400);
+      }
     }
 
     if (!password || password.length < 8) {
@@ -29,39 +39,46 @@ export async function POST(req: NextRequest) {
       user = await User.findByEmail(email);
     }
 
-    if (!user || user.resetPasswordToken !== token) {
-      // Fallback search across users collection by token
-      const snap = await db.collection('users')
-        .where('resetPasswordToken', '==', token)
-        .limit(1)
-        .get();
-      if (!snap.empty) {
-        user = docToObject<IUser>(snap.docs[0]);
+    if (token) {
+      if (!user || user.resetPasswordToken !== token) {
+        // Fallback search across users collection by token
+        const snap = await db.collection('users')
+          .where('resetPasswordToken', '==', token)
+          .limit(1)
+          .get();
+        if (!snap.empty) {
+          user = docToObject<IUser>(snap.docs[0]);
+        }
       }
-    }
 
-    if (!user || !user.id || user.resetPasswordToken !== token) {
-      return sendError('This password reset link is invalid or has already been used.', 400);
+      if (!user || !user.id || user.resetPasswordToken !== token) {
+        return sendError('This password reset link is invalid or has already been used.', 400);
+      }
+    } else {
+      if (!user || !user.id || user.resetPasswordCode !== code) {
+        return sendError('Invalid or already used verification code. Please check your email and try again.', 400);
+      }
     }
 
     // Check expiration
     if (!user.resetPasswordExpires) {
-      return sendError('Reset token has expired. Please request a new link.', 400);
+      return sendError('Reset code has expired. Please request a new one.', 400);
     }
 
     const expiresAt = new Date(user.resetPasswordExpires).getTime();
     if (Date.now() > expiresAt) {
-      return sendError('This password reset link has expired. Please request a new one.', 400);
+      return sendError('This password reset code or link has expired. Please request a new one.', 400);
     }
 
     // Hash new password
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    // Update user in Firestore and clear reset tokens
+    // Update user in Firestore and clear all reset credentials
     await User.updateOne(user.id, {
       password: hashedPassword,
       resetPasswordToken: undefined,
+      resetPasswordCode: undefined,
       resetPasswordExpires: undefined,
       updatedAt: new Date(),
     });

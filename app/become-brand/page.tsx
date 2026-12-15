@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Header from '@/components/common/Header';
 import Footer from '@/components/common/Footer';
-import { storeAuthToken, storeUser } from '@/lib/api/auth';
 
 export default function BecomeBrandPage() {
   const router = useRouter();
@@ -36,8 +35,8 @@ export default function BecomeBrandPage() {
       setError('Passwords do not match');
       return;
     }
-    if (formData.password.length < 6) {
-      setError('Password must be at least 6 characters');
+    if (formData.password.length < 8) {
+      setError('Password must be at least 8 characters');
       return;
     }
     setIsLoading(true);
@@ -69,9 +68,14 @@ export default function BecomeBrandPage() {
         setIsLoading(false);
         return;
       }
-      if (data.data?.token) storeAuthToken(data.data.token);
-      if (data.data?.user) storeUser(data.data.user);
-      router.push('/dashboard/brand');
+      // Redirect to email verification — session is issued only after OTP is confirmed
+      const verifiedEmail = data.data?.user?.email || formData.email.trim().toLowerCase();
+      const emailWarning = data.data?.emailWarning;
+      router.push(
+        `/auth/verify-email/pending?email=${encodeURIComponent(verifiedEmail)}&role=brand${
+          emailWarning ? '&emailWarning=1' : ''
+        }`
+      );
     } catch {
       setError('An error occurred. Please try again.');
     } finally {
@@ -303,11 +307,11 @@ export default function BecomeBrandPage() {
                   <input
                     type="password"
                     required
-                    minLength={6}
+                    minLength={8}
                     value={formData.password}
                     onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                     className="w-full px-4 py-3 border border-cool-gray-300 dark:border-charcoal-600 bg-white dark:bg-charcoal-700 text-charcoal-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-gold-600"
-                    placeholder="Min. 6 characters"
+                    placeholder="Min. 8 characters"
                   />
                 </div>
                 <div>

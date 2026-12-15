@@ -47,7 +47,7 @@ interface BrandStats {
 
 export default function BrandDashboard() {
   const router = useRouter();
-  const { user, updateUser } = useAuth();
+  const { user, isLoading: authLoading, isAuthenticated, updateUser, logout } = useAuth();
   const { formatPrice } = useLocalization();
   const [activeTab, setActiveTab] = useState<TabType>('overview');
   const [referralLink, setReferralLink] = useState('');
@@ -211,15 +211,44 @@ export default function BrandDashboard() {
     if (activeTab === 'products') fetchProducts();
   }, [activeTab, fetchProducts]);
 
+  // Auth & email verification guard
   useEffect(() => {
+    if (authLoading) return;
+    if (!isAuthenticated || !user) {
+      router.replace('/auth/brand/login');
+      return;
+    }
+    if (user.isEmailVerified === false) {
+      router.replace(`/auth/verify-email/pending?email=${encodeURIComponent(user.email)}&role=brand`);
+      return;
+    }
+    if (user.role !== 'brand') {
+      const paths: Record<string, string> = {
+        vendor: '/dashboard/vendor',
+        customer: '/dashboard/customer',
+        logistics: '/logistics/dashboard',
+        admin: '/admin/dashboard',
+      };
+      router.replace(paths[user.role] || '/');
+    }
+  }, [authLoading, isAuthenticated, user, router]);
+
+  useEffect(() => {
+    if (authLoading || !isAuthenticated || !user || user.isEmailVerified === false || user.role !== 'brand') return;
     const authToken = getAuthToken();
     if (!authToken) return;
     fetch('/api/dashboard/brand', { headers: { Authorization: `Bearer ${authToken}` } })
       .then(r => r.json())
-      .then(d => { if (d.success) setBrandStats(d.data.stats); })
+      .then(d => {
+        if (d.success) {
+          setBrandStats(d.data.stats);
+        } else if (d.errors?.requiresEmailVerification === 'true') {
+          router.replace(`/auth/verify-email/pending?email=${encodeURIComponent(d.errors.email || user.email)}&role=brand`);
+        }
+      })
       .catch(() => {})
       .finally(() => setStatsLoading(false));
-  }, []);
+  }, [authLoading, isAuthenticated, user, router]);
 
   const handleGenerateReferral = () => {
     const url = buildLogisticsReferralUrl(
@@ -272,7 +301,8 @@ export default function BrandDashboard() {
   }, []);
 
   const handleLogout = () => {
-    router.push('/auth/login');
+    logout();
+    router.replace('/auth/brand/login');
   };
 
   // Tab content via useMemo — avoids "components during render" lint error
@@ -927,6 +957,14 @@ export default function BrandDashboard() {
       </div>
     </div>
   ), [user, avatar, banner, isUploadingAvatar, isUploadingBanner, settingsMsg, updateUser]);
+
+  if (authLoading || !isAuthenticated || !user || user.isEmailVerified === false || user.role !== 'brand') {
+    return (
+      <div className="min-h-screen bg-charcoal-950 flex items-center justify-center">
+        <div className="w-8 h-8 border-4 border-gold-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-charcoal-950">
