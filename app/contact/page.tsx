@@ -200,10 +200,10 @@ export default function ContactPage() {
                 Get help from our support team
               </p>
               <a
-                href="mailto:support@fashionmarketplace.com"
-                className="text-gold-600 hover:text-gold-700 font-semibold"
+                href="mailto:cluxurioussupportteam@gmail.com"
+                className="text-gold-600 hover:text-gold-700 font-semibold break-all"
               >
-                support@fashionmarketplace.com
+                cluxurioussupportteam@gmail.com
               </a>
             </div>
 

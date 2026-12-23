@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 
 const APP_NAME = (process.env.NEXT_PUBLIC_APP_NAME || 'CLW Marketplace').trim();
+const SUPPORT_EMAIL = 'cluxurioussupportteam@gmail.com';
 
 function cleanEnv(val?: string): string {
   return (val || '').trim().replace(/^["']|["']$/g, '');
@@ -465,8 +466,8 @@ export async function sendApplicationStatusEmail(opts: {
     ${notes ? `<div style="background:#fef3c7;border-radius:8px;padding:14px 18px;margin-top:20px"><p style="margin:0;font-size:13px;color:#92400e"><strong>Reason:</strong> ${notes}</p></div>` : ''}
     <p style="margin-top:20px">If you believe this is an error or would like to re-apply with
     updated information, please contact our support team at
-    <a href="mailto:support@certifiedluxuryworld.com" style="color:#b8962e">
-    support@certifiedluxuryworld.com</a>.</p>`;
+    <a href="mailto:${SUPPORT_EMAIL}" style="color:#b8962e">
+    ${SUPPORT_EMAIL}</a>.</p>`;
 
   const html = `<!DOCTYPE html>
 <html>
@@ -496,7 +497,7 @@ export async function sendApplicationStatusEmail(opts: {
 
   const text = approved
     ? `Hi ${firstName},\n\nYour ${meta.label} application on ${APP_NAME} has been APPROVED!\n\nLog in at: ${loginUrl}\n${notes ? `\nNote from admin: ${notes}\n` : ''}\n${APP_NAME}`
-    : `Hi ${firstName},\n\nYour ${meta.label} application on ${APP_NAME} was not approved at this time.\n${notes ? `\nReason: ${notes}\n` : ''}\nContact support@certifiedluxuryworld.com for help.\n\n${APP_NAME}`;
+    : `Hi ${firstName},\n\nYour ${meta.label} application on ${APP_NAME} was not approved at this time.\n${notes ? `\nReason: ${notes}\n` : ''}\nContact ${SUPPORT_EMAIL} for help.\n\n${APP_NAME}`;
 
   return sendEmail({ to: email, subject, html, text });
 }
@@ -560,7 +561,7 @@ export async function sendWaitlistWelcomeEmail(opts: {
       ${notes ? `<div style="background:#fdf9ec;border-left:4px solid #d4af37;border-radius:0 8px 8px 0;padding:14px 18px;margin:20px 0"><p style="margin:0;color:#374151;font-size:14px"><strong>Message from Admin:</strong> ${notes}</p></div>` : ''}
 
       <p style="margin-top:24px;font-size:13px;color:#6b7280">
-        If you have any questions, feel free to contact us at <a href="mailto:support@certifiedluxuryworld.com" style="color:#b8962e">support@certifiedluxuryworld.com</a>.
+        If you have any questions, feel free to contact us at <a href="mailto:${SUPPORT_EMAIL}" style="color:#b8962e">${SUPPORT_EMAIL}</a>.
       </p>
     </div>
     <div style="padding:20px 40px;background:#f9fafb;text-align:center">
@@ -670,7 +671,7 @@ export async function sendWaitlistRejectionEmail(opts: {
       
       ${notes ? `<div style="background:#fee2e2;border-radius:8px;padding:14px 18px;margin-top:20px"><p style="margin:0;font-size:13px;color:#991b1b"><strong>Reason:</strong> ${notes}</p></div>` : ''}
       
-      <p style="margin-top:20px">If you have any questions or want to provide updated details, please reach out to us at <a href="mailto:support@certifiedluxuryworld.com" style="color:#b8962e">support@certifiedluxuryworld.com</a>.</p>
+      <p style="margin-top:20px">If you have any questions or want to provide updated details, please reach out to us at <a href="mailto:${SUPPORT_EMAIL}" style="color:#b8962e">${SUPPORT_EMAIL}</a>.</p>
     </div>
     <div style="padding:20px 40px;background:#f9fafb;text-align:center">
       <p style="margin:0;font-size:12px;color:#9ca3af">&copy; ${new Date().getFullYear()} ${APP_NAME}. All rights reserved.</p>
@@ -679,9 +680,45 @@ export async function sendWaitlistRejectionEmail(opts: {
 </body>
 </html>`;
 
-  const text = `Hi ${name || 'there'},\n\nThank you for your interest in ${APP_NAME}. We regret to inform you that your waitlist application was not approved at this time.\n\n${notes ? `Reason: ${notes}\n` : ''}\nFeel free to contact support@certifiedluxuryworld.com for details.\n\n${APP_NAME}`;
+  const text = `Hi ${name || 'there'},\n\nThank you for your interest in ${APP_NAME}. We regret to inform you that your waitlist application was not approved at this time.\n\n${notes ? `Reason: ${notes}\n` : ''}\nFeel free to contact ${SUPPORT_EMAIL} for details.\n\n${APP_NAME}`;
 
   return sendEmail({ to: email, subject, html, text });
+}
+
+/**
+ * Forward customer support / contact form inquiries directly to the support inbox.
+ */
+export async function sendSupportContactEmail(opts: {
+  name: string;
+  email: string;
+  subject: string;
+  category?: string;
+  message: string;
+  supportEmail?: string;
+}): Promise<EmailResult> {
+  const to = (opts.supportEmail || SUPPORT_EMAIL).trim();
+  const safeCategory = opts.category || 'General Support';
+  const subject = `[Support: ${safeCategory}] ${opts.subject}`;
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
+  <div style="max-width:560px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.08)">
+    <div style="background:#111;padding:28px 36px;border-bottom:3px solid #c6a45e">
+      <h1 style="margin:0;color:#fff;font-size:20px;font-weight:700">New Contact Support Inquiry</h1>
+      <p style="margin:6px 0 0;color:#c6a45e;font-size:12px;text-transform:uppercase;letter-spacing:1.5px">${APP_NAME}</p>
+    </div>
+    <div style="padding:32px 36px;color:#1f2937;font-size:14px;line-height:1.6">
+      <p style="margin:0 0 8px"><strong>From:</strong> ${opts.name} (&lt;${opts.email}&gt;)</p>
+      <p style="margin:0 0 8px"><strong>Category:</strong> ${safeCategory}</p>
+      <p style="margin:0 0 16px"><strong>Subject:</strong> ${opts.subject}</p>
+      <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:16px;white-space:pre-wrap">${opts.message}</div>
+    </div>
+  </div>
+</body>
+</html>`;
+  const text = `New Support Inquiry (${safeCategory})\nFrom: ${opts.name} <${opts.email}>\nSubject: ${opts.subject}\n\n${opts.message}`;
+  return sendEmail({ to, subject, html, text });
 }
 
 export async function sendAdminNotificationEmail(opts: {

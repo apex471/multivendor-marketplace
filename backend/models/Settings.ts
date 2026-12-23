@@ -33,7 +33,7 @@ const SETTINGS_DOC = 'settings/singleton';
 const DEFAULTS: Omit<ISettings, 'id' | 'updatedAt'> = {
   platformName: 'CLW Marketplace',
   platformEmail: 'platform@clwmarketplace.com',
-  supportEmail: 'support@clwmarketplace.com',
+  supportEmail: 'cluxurioussupportteam@gmail.com',
   maintenanceMode: false,
   allowNewVendors: true,
   allowNewBrands: true,

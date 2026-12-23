@@ -233,7 +233,7 @@ export default function HelpPage() {
                 Contact Support
               </Link>
               <a
-                href="mailto:support@fashionmarketplace.com"
+                href="mailto:cluxurioussupportteam@gmail.com"
                 className="px-8 py-3 border-2 border-white text-white rounded-lg font-semibold hover:bg-white/10 transition-colors"
               >
                 Email Us

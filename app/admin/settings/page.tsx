@@ -24,7 +24,7 @@ interface Settings {
 }
 
 const DEFAULT: Settings = {
-  platformName: 'CLW Marketplace', platformEmail: 'admin@clw.com', supportEmail: 'support@clw.com',
+  platformName: 'CLW Marketplace', platformEmail: 'admin@clw.com', supportEmail: 'cluxurioussupportteam@gmail.com',
   maintenanceMode: false, allowNewVendors: true, allowNewBrands: true, requireEmailVerification: false,
   commissionRate: 10, buyerFeeRate: 10, sellerFeeRate: 10, paymentFeeRate: 1.4, stripeFeeRate: 1.4,
   escrowDuration: 7, minWithdrawal: 50,
@@ -176,7 +176,7 @@ export default function SettingsPage() {
           <>
             <Field label="Platform Name" field="platformName" placeholder="CLW Marketplace" />
             <Field label="Admin Email" field="platformEmail" type="email" placeholder="admin@clw.com" />
-            <Field label="Support Email" field="supportEmail" type="email" placeholder="support@clw.com" />
+            <Field label="Support Email" field="supportEmail" type="email" placeholder="cluxurioussupportteam@gmail.com" />
             <ToggleRow label="Maintenance Mode" desc="Temporarily disable access for non-admin users" field="maintenanceMode" />
             <ToggleRow label="Allow New Vendors" desc="Allow vendor registrations" field="allowNewVendors" />
             <ToggleRow label="Allow New Brands" desc="Allow brand registrations" field="allowNewBrands" />

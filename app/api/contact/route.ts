@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendAdminNotificationEmail } from '@/backend/utils/email';
+import { sendAdminNotificationEmail, sendSupportContactEmail } from '@/backend/utils/email';
 
 /**
  * POST /api/contact
  * Submit a contact form message.
- * In production this would send an email; for MVP we persist to console log
- * and return a success response so the UI can show confirmation.
+ * Forwards inquiry to the support team inbox and admin dispatch.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -21,6 +20,15 @@ export async function POST(req: NextRequest) {
     if (!name || !email || !subject || !message) {
       return NextResponse.json({ success: false, message: 'All required fields must be filled.' }, { status: 400 });
     }
+
+    // Forward directly to customer support inbox
+    sendSupportContactEmail({
+      name,
+      email,
+      subject,
+      category: category || 'General Support',
+      message,
+    }).catch(err => console.error('[Contact API] Support email failed:', err));
 
     // Notify admin of support / contact message
     sendAdminNotificationEmail({
