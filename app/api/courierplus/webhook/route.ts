@@ -96,6 +96,17 @@ export async function POST(req: NextRequest) {
       courierPlusEvents: FieldValue.arrayUnion(trackingEvent),
     });
 
+    if (mappedStatus === 'delivered') {
+      try {
+        const orderData = orderDoc.data();
+        const orderRefId = String(orderData?.orderId || orderDoc.id);
+        const { initiateEscrow } = await import('@/backend/utils/escrow');
+        await initiateEscrow(orderRefId, 'Delivered via CourierPlus - Initiated 36h Escrow');
+      } catch (escrowErr) {
+        console.error('[CourierPlus/Webhook] Failed to initiate escrow:', escrowErr);
+      }
+    }
+
     return sendSuccess(
       { processed: true, orderId: orderDoc.id, mappedStatus },
       'Webhook processed'

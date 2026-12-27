@@ -12,6 +12,10 @@ export async function GET(request: NextRequest) {
   if (error) return sendError(error, 401);
 
   try {
+    // Auto-clear any escrows past their 36h hold timeframe
+    const { clearAllMatureEscrows } = await import('@/backend/utils/escrow');
+    await clearAllMatureEscrows().catch(e => console.warn('[Admin Stats] clearAllMatureEscrows:', e));
+
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const thisMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
@@ -150,7 +154,7 @@ export async function GET(request: NextRequest) {
         tickets: openTickets,
         escrow: pendingEscrowCount,
         waitlist: waitlistSnap.filter(e => e.status === 'pending').length,
-        payouts: allTxs.filter(t => t.type === 'withdrawal' && t.status === 'pending').length,
+        payouts: allTxs.filter(t => t.type === 'withdrawal' && (t.status === 'pending' || t.status === 'pending_manual')).length,
       },
       financials: {
         totalRevenue,

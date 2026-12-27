@@ -8,7 +8,7 @@ interface PayoutRequest {
   type: string;
   amount: number;
   currency: string;
-  status: 'pending' | 'completed' | 'failed';
+  status: 'pending' | 'pending_manual' | 'completed' | 'failed';
   createdAt: string;
   description: string;
   user?: {
@@ -152,8 +152,31 @@ export default function AdminPayoutsPage() {
     }
   };
 
-  const pendingCount  = payouts.filter(p => p.status === 'pending').length;
-  const pendingVolume = payouts.filter(p => p.status === 'pending').reduce((s, p) => s + p.amount, 0);
+  const handleOneClickApprove = async (payout: PayoutRequest) => {
+    setActionLoading(payout.id);
+    try {
+      const res = await fetch('/api/admin/payouts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({
+          payoutId: payout.id,
+          action: 'approve',
+          notes: 'Approved via Admin Payouts one-click button',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || 'Operation failed');
+      showToast('✅ Payout approved and disbursed successfully!', 'success');
+      fetchPayouts();
+    } catch (err: any) {
+      showToast(`❌ ${err.message || 'Something went wrong'}`, 'error');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const pendingCount  = payouts.filter(p => p.status === 'pending' || p.status === 'pending_manual').length;
+  const pendingVolume = payouts.filter(p => p.status === 'pending' || p.status === 'pending_manual').reduce((s, p) => s + p.amount, 0);
   const completedVol  = payouts.filter(p => p.status === 'completed').reduce((s, p) => s + p.amount, 0);
 
   const roleBadge = (role: string) => {
@@ -169,9 +192,10 @@ export default function AdminPayoutsPage() {
     if (status === 'completed' && method === 'manual_bank_transfer')
       return 'bg-blue-950/60 text-blue-300 border border-blue-900/50';
     const m: Record<string,string> = {
-      completed: 'bg-green-950/60 text-green-300 border border-green-900/50',
-      pending:   'bg-yellow-950/60 text-yellow-300 border border-yellow-900/50 animate-pulse',
-      failed:    'bg-red-950/60 text-red-300 border border-red-900/50',
+      completed:      'bg-green-950/60 text-green-300 border border-green-900/50',
+      pending:        'bg-yellow-950/60 text-yellow-300 border border-yellow-900/50 animate-pulse',
+      pending_manual: 'bg-yellow-950/60 text-yellow-300 border border-yellow-900/50 animate-pulse',
+      failed:         'bg-red-950/60 text-red-300 border border-red-900/50',
     };
     return m[status] ?? 'bg-charcoal-700 text-cool-gray-400';
   };
@@ -331,13 +355,14 @@ export default function AdminPayoutsPage() {
                     <div className="text-cool-gray-600 text-xs">≈ at ₦{NGN_RATE}/USD</div>
                   </div>
 
-                  {payout.status === 'pending' ? (
+                  {(payout.status === 'pending' || payout.status === 'pending_manual') ? (
                     <div className="flex flex-col gap-2 w-full">
                       <button
                         type="button"
-                        onClick={(e) => { e.stopPropagation(); openModal(payout, 'auto'); }}
-                        className="w-full px-4 py-3 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-bold text-sm rounded-xl transition-all text-center shadow-lg shadow-emerald-900/30 cursor-pointer select-none">
-                        ⚡ Approve & Disburse
+                        disabled={actionLoading === payout.id}
+                        onClick={(e) => { e.stopPropagation(); handleOneClickApprove(payout); }}
+                        className="w-full px-4 py-3 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-bold text-sm rounded-xl transition-all text-center shadow-lg shadow-emerald-900/30 cursor-pointer select-none disabled:opacity-50">
+                        {actionLoading === payout.id ? 'Processing…' : '⚡ Approve & Disburse'}
                       </button>
                       <button
                         type="button"

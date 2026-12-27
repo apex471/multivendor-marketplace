@@ -24,8 +24,11 @@ interface Transaction {
   description: string;
   orderId?: string;
   feeBreakdown?: FeeBreakdown;
+  holdReady?: boolean;
+  holdRemainingMs?: number | null;
+  escrowHoldHours?: number;
   fromUser?: { id: string; firstName: string; lastName: string; email: string; };
-  toUser?: { id: string; firstName: string; lastName: string; email: string; };
+  toUser?: { id: string; firstName: string; lastName: string; email: string; storeName?: string | null; };
   createdAt: string;
 }
 
@@ -96,7 +99,7 @@ export default function EscrowManagementPage() {
       const res = await fetch('/api/admin/escrow', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-        body: JSON.stringify({ transactionId, action, reason }),
+        body: JSON.stringify({ transactionId, action, reason, releaseImmediately: action === 'release' }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed');
@@ -215,6 +218,15 @@ export default function EscrowManagementPage() {
                     <span className="text-white font-semibold font-mono text-sm">{tx.transactionId}</span>
                     <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_COLORS[tx.status]}`}>{tx.status}</span>
                     <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-charcoal-600 text-cool-gray-300">{TYPE_LABELS[tx.type] || tx.type}</span>
+                    {tx.status === 'pending' && ['escrow_release', 'logistics_release', 'affiliate_payout'].includes(tx.type) && (
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                        tx.holdReady ? 'bg-emerald-900/50 text-emerald-300' : 'bg-amber-900/40 text-amber-300'
+                      }`}>
+                        {tx.holdReady
+                          ? '✓ Hold Complete — Ready'
+                          : `⏳ ${Math.ceil((tx.holdRemainingMs ?? 0) / (60 * 60 * 1000))}h hold remaining`}
+                      </span>
+                    )}
                   </div>
                   <div className="text-sm text-cool-gray-400 mt-0.5 truncate">{tx.description}</div>
                   {tx.fromUser && <div className="text-xs text-cool-gray-500 mt-0.5">From: {tx.fromUser.firstName} {tx.fromUser.lastName} ({tx.fromUser.email})</div>}
@@ -226,10 +238,10 @@ export default function EscrowManagementPage() {
                     <div className="text-white font-bold text-lg">{fmt(tx.amount)}</div>
                     <div className="text-xs text-cool-gray-500">{tx.currency}</div>
                   </div>
-                  {tx.status === 'pending' && tx.type === 'order_payment' && (
+                  {tx.status === 'pending' && ['order_payment', 'escrow_release', 'logistics_release', 'affiliate_payout'].includes(tx.type) && (
                     <button onClick={() => { setSelected(tx); setReason(''); }}
                       className="px-4 py-2 bg-gold-600 hover:bg-gold-500 text-white text-sm font-semibold rounded-lg transition-colors">
-                      Action
+                      {tx.type === 'order_payment' ? 'Action' : 'Release Payout'}
                     </button>
                   )}
                 </div>

@@ -5,6 +5,7 @@ import { verifyAdminAuth } from '@/backend/utils/adminAuth';
 import { db, FieldPath, docToObject } from '@/backend/config/firebase';
 import { sendSuccess, sendError, sendServerError } from '@/backend/utils/responseAppRouter';
 import { calculateFees, FEES } from '@/lib/fees';
+import { clearAllMatureEscrows, releaseSingleEscrowTx, ESCROW_HOLD_HOURS } from '@/backend/utils/escrow';
 
 const ESCROW_TYPES = ['order_payment', 'escrow_release', 'platform_fee', 'stripe_fee', 'affiliate_payout', 'refund', 'logistics_release'];
 
@@ -14,6 +15,8 @@ export async function GET(request: NextRequest) {
   if (error) return sendError(error, 401);
 
   try {
+    await clearAllMatureEscrows().catch(e => console.warn('[Admin Escrow] clearAllMatureEscrows:', e));
+
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || 'pending';
     const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
@@ -52,11 +55,19 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    const nowMs = Date.now();
     const populatedTxs = paginated.map(t => {
       const fromU = t.fromUser ? userMap.get(t.fromUser) : null;
       const toU = t.toUser ? userMap.get(t.toUser) : null;
+      const clearAtRaw = (t.metadata as Record<string, unknown> | undefined)?.clearAt as string | undefined;
+      const clearAtMs = clearAtRaw ? new Date(clearAtRaw).getTime() : null;
+      const holdRemainingMs = clearAtMs != null ? Math.max(0, clearAtMs - nowMs) : null;
       return {
         ...t,
+        clearAt: clearAtRaw ?? null,
+        holdRemainingMs,
+        holdReady: clearAtMs != null ? nowMs >= clearAtMs : t.type === 'order_payment',
+        escrowHoldHours: ESCROW_HOLD_HOURS,
         fromUser: fromU ? {
           id:        fromU.id,
           firstName: fromU.firstName,
@@ -68,6 +79,8 @@ export async function GET(request: NextRequest) {
           firstName: toU.firstName,
           lastName:  toU.lastName,
           email:     toU.email,
+          storeName: toU.storeName || null,
+          role:      toU.role || null,
         } : null,
       };
     });
@@ -77,9 +90,9 @@ export async function GET(request: NextRequest) {
     const completedCount = allEscrowTxs.filter(t => t.status === 'completed').length;
     const refundedCount  = allEscrowTxs.filter(t => t.status === 'refunded').length;
 
-    // Total funds held = sum of pending order_payment amounts
+    // Total funds held = sum of pending order_payment + pending release holds
     const totalHeld = allEscrowTxs
-      .filter(t => t.type === 'order_payment' && t.status === 'pending')
+      .filter(t => (t.type === 'order_payment' || t.type === 'escrow_release' || t.type === 'logistics_release') && t.status === 'pending')
       .reduce((sum, t) => sum + t.amount, 0);
 
     // Platform revenue stats (completed platform_fee records = admin net)
@@ -126,7 +139,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json().catch(() => ({}));
-    const { transactionId, action, reason } = body;
+    const { transactionId, action, reason, releaseImmediately } = body;
 
     if (!transactionId) return sendError('transactionId is required', 400);
     if (!['release', 'refund'].includes(action)) {
@@ -138,15 +151,55 @@ export async function POST(request: NextRequest) {
     if (!snap.exists) return sendError('Transaction not found', 404);
     const data = snap.data()!;
     if (data.status !== 'pending') return sendError('Only pending transactions can be actioned', 400);
-    if (data.type !== 'order_payment') return sendError('Only order_payment transactions can be released/refunded', 400);
 
     const now = new Date();
     const targetStatus = action === 'release' ? 'completed' : 'refunded';
+
+    // Handle direct release/refund of a pending escrow_release / logistics_release / affiliate_payout
+    if (['escrow_release', 'logistics_release', 'affiliate_payout'].includes(data.type)) {
+      if (action === 'release') {
+        const txObj = docToObject<any>(snap)!;
+        const clearAtRaw = txObj.metadata?.clearAt as string | undefined;
+        const holdElapsed = !clearAtRaw || Date.now() >= new Date(clearAtRaw).getTime();
+        if (!holdElapsed && !releaseImmediately) {
+          const hrsLeft = Math.ceil((new Date(clearAtRaw!).getTime() - Date.now()) / (60 * 60 * 1000));
+          return sendError(
+            `Escrow holding timeframe (${ESCROW_HOLD_HOURS}h) has ${hrsLeft}h remaining. Pass releaseImmediately to override.`,
+            400
+          );
+        }
+        await releaseSingleEscrowTx(txObj, now);
+        return sendSuccess(
+          { transactionId, status: 'completed', amount: txObj.amount },
+          `Escrow payout of $${Number(txObj.amount || 0).toFixed(2)} approved and credited to recipient's available balance.`
+        );
+      } else {
+        const updatePayload: Record<string, unknown> = { status: 'refunded', updatedAt: now };
+        if (reason) updatePayload.metadata = { ...(data.metadata || {}), adminNote: reason };
+        await docRef.update(updatePayload);
+        return sendSuccess({ transactionId, status: 'refunded' }, 'Escrow release cancelled/refunded.');
+      }
+    }
+
+    if (data.type !== 'order_payment') return sendError('Only order_payment or held escrow release transactions can be released/refunded', 400);
 
     if (action === 'release') {
       const orderId = data.orderId ?? '';
       const { initiateEscrow } = await import('@/backend/utils/escrow');
       await initiateEscrow(orderId, reason);
+
+      // Check if order delivery + hold timeframe has elapsed (or admin requested immediate release)
+      const orderForCheck = orderId ? await Order.findByOrderId(orderId) : null;
+      const deliveredAtMs = orderForCheck?.deliveredAt ? new Date(orderForCheck.deliveredAt).getTime() : null;
+      const holdAlreadyElapsed = deliveredAtMs !== null && Date.now() >= deliveredAtMs + ESCROW_HOLD_HOURS * 60 * 60 * 1000;
+      if (releaseImmediately || holdAlreadyElapsed) {
+        const createdHolds = await Transaction.find({ orderId, status: 'pending' });
+        for (const held of createdHolds) {
+          if (['escrow_release', 'logistics_release', 'affiliate_payout'].includes(held.type)) {
+            await releaseSingleEscrowTx(held, now);
+          }
+        }
+      }
 
       const fb = data.feeBreakdown as Record<string, number> | undefined;
       const subtotal = fb?.subtotal ?? data.amount;

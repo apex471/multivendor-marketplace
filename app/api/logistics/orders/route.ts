@@ -213,6 +213,12 @@ export async function PATCH(request: NextRequest) {
       case 'delivered': {
         if (order.assignedDriverId !== payload.userId) return sendError('Not your order', 403);
         await Order.updateOne(order.id!, { status: 'delivered', deliveredAt: now, updatedAt: now });
+        try {
+          const { initiateEscrow } = await import('@/backend/utils/escrow');
+          await initiateEscrow(order.orderId, `Delivered by ${driverDisplayName} - Initiated 36h Escrow`);
+        } catch (escrowErr) {
+          console.error('[Logistics] Failed to initiate escrow:', escrowErr);
+        }
         await notifyCustomer(
           `Your order has been delivered! 🎉 Please rate your experience`,
           `/orders/${order.orderId}`

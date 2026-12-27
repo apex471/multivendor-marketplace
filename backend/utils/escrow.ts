@@ -6,7 +6,7 @@ import { ReferralCode } from '@/backend/models/ReferralCode';
 import { Notification } from '@/backend/models/Notification';
 import { calculateFees, FEES } from '@/lib/fees';
 
-const ESCROW_HOLD_HOURS = 36;
+export const ESCROW_HOLD_HOURS = 36;
 
 /**
  * Step 1: Initiate Escrow (Called when order is marked as delivered)
@@ -230,75 +230,120 @@ export async function initiateEscrow(orderId: string, reason?: string) {
 }
 
 /**
- * Step 2: Clear Mature Escrows (Called lazily on dashboard load / withdrawal attempt)
- * Finds pending payouts older than 36 hours and clears them if no tickets exist.
+ * Internal helper: clears a single matured escrow transaction if 36h have passed and no dispute exists.
  */
-export async function clearMatureEscrows(userId: string) {
-  const now = new Date();
-  
-  // Find all pending payouts for this user
-  const pendingTxs = await Transaction.find({ toUser: userId, status: 'pending' });
-  
-  for (const tx of pendingTxs) {
-    if (!['escrow_release', 'logistics_release', 'affiliate_payout'].includes(tx.type)) continue;
-    
-    const clearAtStr = tx.metadata?.clearAt as string | undefined;
-    if (!clearAtStr) continue;
+async function clearSingleEscrowIfMature(tx: ITransaction & { id: string }, now: Date): Promise<boolean> {
+  if (!['escrow_release', 'logistics_release', 'affiliate_payout'].includes(tx.type)) return false;
 
-    const clearAt = new Date(clearAtStr);
-    if (now >= clearAt) {
-      // 36 hours have passed. Check for active tickets for this order.
-      if (tx.orderId) {
-        const order = await Order.findByOrderId(tx.orderId);
-        if (order) {
-           let hasDispute = false;
-           try {
-             // For simplicity, let's assume if the order status was changed to 'cancelled' or 'refunded', it's disputed.
-             if (['cancelled', 'refunded'].includes(order.status)) {
-                 hasDispute = true;
-             }
-             
-             // Also check support tickets directly referencing this order
-             const query = db.collection('supportTickets')
-                .where('orderId', '==', tx.orderId)
-                .where('status', 'in', ['open', 'in-progress']);
-             const ticketSnap = await query.get();
-             if (!ticketSnap.empty) {
-                 hasDispute = true;
-             }
-           } catch (err) {
-             console.error('[Escrow] Dispute check failed for order', tx.orderId, err);
-           }
+  const clearAtStr = tx.metadata?.clearAt as string | undefined;
+  if (!clearAtStr) return false;
 
-           if (hasDispute) {
-             // Leave as pending if there is a dispute. The admin will resolve it manually.
-             continue;
-           }
+  const clearAt = new Date(clearAtStr);
+  if (now < clearAt) return false;
+
+  if (tx.orderId) {
+    const order = await Order.findByOrderId(tx.orderId);
+    if (order) {
+      let hasDispute = false;
+      try {
+        if (['cancelled', 'refunded'].includes(order.status)) {
+          hasDispute = true;
         }
+        const query = db.collection('supportTickets')
+          .where('orderId', '==', tx.orderId)
+          .where('status', 'in', ['open', 'in-progress']);
+        const ticketSnap = await query.get();
+        if (!ticketSnap.empty) {
+          hasDispute = true;
+        }
+      } catch (err) {
+        console.error('[Escrow] Dispute check failed for order', tx.orderId, err);
       }
 
-      // No dispute! Move from Pending to Available by marking as completed.
-      await Transaction.updateOne(tx.id!, {
-        status: 'completed',
-        updatedAt: now,
-        description: tx.description.replace('Pending ', ''),
-      });
-
-      // If it's an affiliate payout, credit their wallet in the User document and ReferralCode stats
-      if (tx.type === 'affiliate_payout') {
-        try {
-          await db.collection('users').doc(userId).update({
-            affiliateEarnings: FieldValue.increment(tx.amount),
-            updatedAt: now,
-          });
-          const affiliateDocId = tx.metadata?.affiliateDocId as string | undefined;
-          if (affiliateDocId) {
-            await ReferralCode.incrementEarnings(affiliateDocId, tx.amount);
-          }
-        } catch (err) {
-          console.error('[Escrow] Failed to update affiliate wallet for', userId, err);
-        }
+      if (hasDispute) {
+        // Leave pending while disputed; admin resolves manually.
+        return false;
       }
     }
   }
+
+  return releaseSingleEscrowTx(tx, now);
+}
+
+/**
+ * Force/immediately release a single pending escrow_release / logistics_release / affiliate_payout
+ * transaction to 'completed', moving funds into the recipient's Available Balance.
+ */
+export async function releaseSingleEscrowTx(
+  tx: ITransaction & { id: string },
+  now: Date = new Date()
+): Promise<boolean> {
+  if (!['escrow_release', 'logistics_release', 'affiliate_payout'].includes(tx.type)) return false;
+  if (tx.status !== 'pending') return false;
+
+  await Transaction.updateOne(tx.id!, {
+    status: 'completed',
+    updatedAt: now,
+    description: tx.description.replace(/^Pending\s+/i, ''),
+  });
+
+  if (tx.type === 'affiliate_payout' && tx.toUser) {
+    try {
+      await db.collection('users').doc(tx.toUser).update({
+        affiliateEarnings: FieldValue.increment(tx.amount),
+        updatedAt: now,
+      });
+      const affiliateDocId = tx.metadata?.affiliateDocId as string | undefined;
+      if (affiliateDocId) {
+        await ReferralCode.incrementEarnings(affiliateDocId, tx.amount);
+      }
+    } catch (err) {
+      console.error('[Escrow] Failed to update affiliate wallet for', tx.toUser, err);
+    }
+  }
+
+  if (tx.type === 'escrow_release' && tx.toUser) {
+    try {
+      const recipientSnap = await db.collection('users').doc(tx.toUser).get();
+      const recipientRole = recipientSnap.exists ? recipientSnap.data()?.role : 'vendor';
+      const link = recipientRole === 'brand' ? '/dashboard/brand?tab=payouts' : '/dashboard/vendor?tab=payouts';
+      await Notification.create({
+        recipientId: tx.toUser,
+        type: 'order',
+        text: `$${tx.amount.toFixed(2)} from order #${(tx.orderId || '').slice(-8)} has cleared escrow and is now ready for payout withdrawal.`,
+        link,
+        isRead: false,
+      });
+    } catch (err) {
+      console.warn('[Escrow] Clearance notification failed (non-critical):', err);
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Step 2: Clear Mature Escrows for a single user (Called lazily on dashboard load / withdrawal attempt)
+ */
+export async function clearMatureEscrows(userId: string) {
+  const now = new Date();
+  const pendingTxs = await Transaction.find({ toUser: userId, status: 'pending' });
+  for (const tx of pendingTxs) {
+    await clearSingleEscrowIfMature(tx, now);
+  }
+}
+
+/**
+ * Step 2B: Sweep ALL matured escrows platform-wide (Called on Admin Dashboard / Escrow / Payouts load)
+ */
+export async function clearAllMatureEscrows(): Promise<number> {
+  const now = new Date();
+  const pendingTxs = await Transaction.find({ status: 'pending' });
+  let cleared = 0;
+  for (const tx of pendingTxs) {
+    if (await clearSingleEscrowIfMature(tx, now)) {
+      cleared++;
+    }
+  }
+  return cleared;
 }

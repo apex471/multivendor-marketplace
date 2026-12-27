@@ -104,9 +104,19 @@ export async function PATCH(
 
     const updates: Record<string, unknown> = { status };
     if (status === 'shipped' && trackingNumber) updates.trackingNumber = trackingNumber.trim();
+    if (status === 'delivered' && !order.deliveredAt) updates.deliveredAt = new Date();
     if (status === 'cancelled' && cancelReason) updates.trackingNumber = `CANCELLED: ${cancelReason.trim()}`;
 
     await Order.updateOne(order.id!, updates);
+
+    if (status === 'delivered' && order.status !== 'delivered') {
+      try {
+        const { initiateEscrow } = await import('@/backend/utils/escrow');
+        await initiateEscrow(order.orderId, 'Order delivered by seller - Initiated 36h Escrow');
+      } catch (escrowErr) {
+        console.error('[Vendor Orders] Failed to initiate escrow:', escrowErr);
+      }
+    }
 
     // Dispatch notification to vendors/brand partners
     try {

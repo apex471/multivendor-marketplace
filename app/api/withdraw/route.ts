@@ -136,58 +136,18 @@ export async function POST(request: NextRequest) {
       return sendError(`Insufficient balance. Available: $${balance.toFixed(2)}`, 400);
     }
 
-    const flwSecretKey = process.env.FLUTTERWAVE_SECRET_KEY;
-    if (!flwSecretKey) {
-      return sendError('Flutterwave secret key is not configured on the server.', 500);
-    }
-
     const NGN_RATE = Number(process.env.USD_TO_NGN_RATE ?? 1600);
     const payoutAmountNGN = Math.round(amount * NGN_RATE);
-
-    let withdrawalStatus: 'completed' | 'pending_manual' = 'pending_manual';
-    let flutterwaveData = null;
-    let errorMessage = null;
-
-    try {
-      const transferRes = await fetch('https://api.flutterwave.com/v3/transfers', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${flwSecretKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          account_bank: bankCode,
-          account_number: accountNumber,
-          amount: payoutAmountNGN,
-          currency: 'NGN',
-          narration: `Withdrawal from Multivendor Marketplace`,
-          reference: `WDL-${Date.now()}-${payload.userId.slice(-6)}`,
-          debit_currency: process.env.FLUTTERWAVE_DEBIT_CURRENCY || 'NGN',
-        }),
-      });
-
-      const transferData = await transferRes.json();
-      flutterwaveData = transferData;
-
-      if (transferData.status === 'success') {
-        withdrawalStatus = 'completed';
-      } else {
-        errorMessage = transferData.message || 'Unknown Flutterwave error';
-        console.error('[Withdrawal API Flutterwave Error]', transferData);
-      }
-    } catch (err: any) {
-      errorMessage = err.message || 'Network error';
-      console.error('[Withdrawal API Flutterwave Exception]', err);
-    }
-
-    // 3. Create the withdrawal transaction
     const lastDigits = accountNumber.slice(-4);
+    const txId = `WDL-${Date.now()}`;
+
+    // Create pending withdrawal request — admin reviews and approves with 1 click from /admin/dashboard or /admin/payouts
     const withdrawalTx = await Transaction.create({
-      transactionId: `WDL-${Date.now()}`,
+      transactionId: txId,
       type:          'withdrawal',
       amount,
       currency:      'USD',
-      status:        withdrawalStatus, // completed if FLW success, pending_manual if FLW failed
+      status:        'pending',
       fromUser:      payload.userId,
       description:   `Withdrawal to bank account: ${bankName} (*${lastDigits})`,
       metadata: {
@@ -195,18 +155,36 @@ export async function POST(request: NextRequest) {
         accountNumber,
         accountHolderName,
         bankCode,
+        routingNumber: body.routingNumber ? String(body.routingNumber).trim() : undefined,
         role: payload.role,
+        payoutAmountNGN,
+        exchangeRate: NGN_RATE,
         submittedAt: new Date().toISOString(),
-        flutterwaveTransfer: flutterwaveData,
-        flutterwaveError: errorMessage,
       },
     });
 
-    if (withdrawalStatus === 'completed') {
-       return sendSuccess({ transaction: withdrawalTx }, 'Withdrawal processed successfully via Flutterwave');
-    } else {
-       return sendSuccess({ transaction: withdrawalTx }, `Withdrawal queued for manual review. Error: ${errorMessage}`);
-    }
+    // Notify admin asynchronously
+    try {
+      const { sendAdminNotificationEmail } = await import('@/backend/utils/email');
+      sendAdminNotificationEmail({
+        subject: `💸 New Payout Request: $${amount.toFixed(2)} (${bankName})`,
+        title: 'New Withdrawal / Payout Request Awaiting Approval',
+        message: `${vendor?.storeName || accountHolderName} (${payload.role}) requested a payout of $${amount.toFixed(2)} (≈ ₦${payoutAmountNGN.toLocaleString()}). Approve it directly from the Admin Dashboard.`,
+        details: {
+          'Request ID': txId,
+          'Recipient': accountHolderName,
+          'Role': payload.role,
+          'Bank': bankName,
+          'Account Number': `****${lastDigits}`,
+          'Amount': `$${amount.toFixed(2)} (₦${payoutAmountNGN.toLocaleString()})`,
+        },
+      }).catch(err => console.warn('[Withdraw API] Admin notification email failed:', err));
+    } catch { /* non-blocking */ }
+
+    return sendSuccess(
+      { transaction: withdrawalTx },
+      'Withdrawal request submitted! Pending admin approval.'
+    );
 
   } catch (err) {
     console.error('[Withdraw API POST]', err);

@@ -1,7 +1,49 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+
+interface PendingPayoutItem {
+  id: string;
+  transactionId: string;
+  amount: number;
+  status: string;
+  createdAt: string;
+  user?: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    role: string;
+    storeName?: string | null;
+  } | null;
+  metadata?: {
+    bankName?: string;
+    accountNumber?: string;
+    accountHolderName?: string;
+  };
+}
+
+interface PendingEscrowItem {
+  id: string;
+  transactionId: string;
+  type: string;
+  amount: number;
+  orderId?: string;
+  description: string;
+  holdReady?: boolean;
+  holdRemainingMs?: number | null;
+  escrowHoldHours?: number;
+  toUser?: {
+    firstName: string;
+    lastName: string;
+    storeName?: string | null;
+  } | null;
+  fromUser?: {
+    firstName: string;
+    lastName: string;
+  } | null;
+}
 
 interface StatsData {
   users: {
@@ -19,6 +61,7 @@ interface StatsData {
     approvals: number;
     tickets: number;
     escrow: number;
+    payouts: number;
   };
   financials: {
     totalRevenue: number;
@@ -37,33 +80,114 @@ interface StatsData {
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState<StatsData | null>(null);
+  const [pendingPayouts, setPendingPayouts] = useState<PendingPayoutItem[]>([]);
+  const [pendingEscrows, setPendingEscrows] = useState<PendingEscrowItem[]>([]);
+  const [processingId, setProcessingId] = useState<string | null>(null);
+  const [actionToast, setActionToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
 
-  const fetchStats = async () => {
+  const showActionToast = (type: 'success' | 'error', msg: string) => {
+    setActionToast({ type, msg });
+    setTimeout(() => setActionToast(null), 4500);
+  };
+
+  const fetchDashboardData = useCallback(async () => {
     try {
       const token = typeof window !== 'undefined' ? localStorage.getItem('adminToken') : null;
-      const res = await fetch('/api/admin/stats', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        cache: 'no-store',
-      });
-      if (!res.ok) throw new Error('Failed to fetch stats');
-      const data = await res.json();
-      setStats(data.data);
+      const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+      const [statsRes, payoutsRes, escrowRes] = await Promise.all([
+        fetch('/api/admin/stats', { headers, cache: 'no-store' }),
+        fetch('/api/admin/payouts?status=pending', { headers, cache: 'no-store' }),
+        fetch('/api/admin/escrow?status=pending&limit=10', { headers, cache: 'no-store' }),
+      ]);
+      if (!statsRes.ok) throw new Error('Failed to fetch stats');
+      const [statsJson, payoutsJson, escrowJson] = await Promise.all([
+        statsRes.json(),
+        payoutsRes.ok ? payoutsRes.json() : Promise.resolve(null),
+        escrowRes.ok ? escrowRes.json() : Promise.resolve(null),
+      ]);
+      setStats(statsJson.data);
+      setPendingPayouts(payoutsJson?.data?.payouts ?? []);
+      setPendingEscrows(escrowJson?.data?.transactions ?? []);
       setLastRefresh(new Date());
     } catch {
       setError('Failed to load dashboard stats.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchStats();
-    const interval = setInterval(fetchStats, 60_000); // auto-refresh every minute
+    fetchDashboardData();
+    const interval = setInterval(fetchDashboardData, 60_000); // auto-refresh every minute
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchDashboardData]);
+
+  const handleQuickApprovePayout = async (payout: PendingPayoutItem, action: 'approve' | 'reject') => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('adminToken') : null;
+    setProcessingId(payout.id);
+    try {
+      const res = await fetch('/api/admin/payouts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          payoutId: payout.id,
+          action,
+          notes: action === 'approve' ? 'Approved via Admin Dashboard' : 'Rejected from Admin Dashboard',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Payout action failed');
+      }
+      showActionToast(
+        'success',
+        action === 'approve'
+          ? `Payout of $${payout.amount.toFixed(2)} approved & processed!`
+          : 'Payout request rejected.'
+      );
+      await fetchDashboardData();
+    } catch (err) {
+      showActionToast('error', err instanceof Error ? err.message : 'Failed to process payout');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleQuickReleaseEscrow = async (tx: PendingEscrowItem) => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('adminToken') : null;
+    setProcessingId(tx.id);
+    try {
+      const res = await fetch('/api/admin/escrow', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          transactionId: tx.id,
+          action: 'release',
+          releaseImmediately: true,
+          reason: 'Released via Admin Dashboard',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Escrow release failed');
+      }
+      showActionToast('success', json.message || 'Escrow released to seller available balance!');
+      await fetchDashboardData();
+    } catch (err) {
+      showActionToast('error', err instanceof Error ? err.message : 'Failed to release escrow');
+    } finally {
+      setProcessingId(null);
+    }
+  };
 
   const fmt = (n: number) => n?.toLocaleString() ?? '—';
   const fmtMoney = (n: number) => n != null ? `$${n.toLocaleString(undefined, { minimumFractionDigits: 0 })}` : '—';
@@ -83,6 +207,18 @@ export default function AdminDashboard() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
+      {actionToast && (
+        <div
+          className={`fixed top-4 right-4 z-50 border px-5 py-3 rounded-xl shadow-2xl text-sm font-semibold backdrop-blur-sm ${
+            actionToast.type === 'success'
+              ? 'bg-emerald-950/90 border-emerald-500 text-emerald-200'
+              : 'bg-red-950/90 border-red-500 text-red-200'
+          }`}
+        >
+          {actionToast.msg}
+        </div>
+      )}
+
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
         <div>
@@ -92,7 +228,7 @@ export default function AdminDashboard() {
           </p>
         </div>
         <button
-          onClick={() => { setLoading(true); fetchStats(); }}
+          onClick={() => { setLoading(true); fetchDashboardData(); }}
           className="flex items-center gap-2 px-4 py-2 bg-charcoal-700 hover:bg-charcoal-600 text-white text-sm font-medium rounded-lg transition-colors border border-charcoal-600"
         >
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -262,6 +398,26 @@ export default function AdminDashboard() {
                 </svg>
               </div>
             </Link>
+            <Link href="/admin/payouts" className="flex items-center justify-between p-3 bg-charcoal-700 hover:bg-charcoal-600 rounded-lg transition-colors group">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 bg-emerald-900/40 rounded-lg flex items-center justify-center">
+                  <svg className="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+                <span className="text-sm text-white">Payout Approvals</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {(stats?.pending.payouts ?? 0) > 0 && (
+                  <span className="bg-emerald-500 text-charcoal-950 text-xs font-bold px-2 py-0.5 rounded-full">
+                    {stats?.pending.payouts}
+                  </span>
+                )}
+                <svg className="w-4 h-4 text-cool-gray-500 group-hover:text-white transition-colors" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                </svg>
+              </div>
+            </Link>
             <Link href="/admin/escrow" className="flex items-center justify-between p-3 bg-charcoal-700 hover:bg-charcoal-600 rounded-lg transition-colors group">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-blue-900/40 rounded-lg flex items-center justify-center">
@@ -283,6 +439,148 @@ export default function AdminDashboard() {
               </div>
             </Link>
           </div>
+        </div>
+      </div>
+
+      {/* One-Click Payout Approvals & Escrow Releases */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+        {/* Pending Withdrawal / Payout Approvals */}
+        <div className="bg-charcoal-800 border border-charcoal-700 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span>💸</span> Payout Approvals
+              </h2>
+              <p className="text-xs text-cool-gray-400 mt-0.5">
+                Approve &amp; disburse vendor, brand, and driver withdrawals in one click
+              </p>
+            </div>
+            <Link href="/admin/payouts" className="text-xs text-gold-500 hover:text-gold-400 font-medium whitespace-nowrap">
+              All Payouts →
+            </Link>
+          </div>
+
+          {pendingPayouts.length === 0 ? (
+            <div className="py-8 text-center bg-charcoal-900/40 border border-charcoal-700/60 rounded-xl">
+              <p className="text-sm text-cool-gray-300 font-medium">No pending payout requests</p>
+              <p className="text-xs text-cool-gray-500 mt-1">New requests appear here for instant 1-click approval</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {pendingPayouts.slice(0, 5).map((p) => {
+                const displayName = p.user?.storeName || (p.user ? `${p.user.firstName} ${p.user.lastName}`.trim() : 'Recipient');
+                const ngnAmount = Math.round(p.amount * 1600).toLocaleString();
+                const isBusy = processingId === p.id;
+                return (
+                  <div
+                    key={p.id}
+                    className="p-3.5 bg-charcoal-900/60 border border-charcoal-700 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-white truncate">{displayName}</span>
+                        {p.user?.role && (
+                          <span className="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-gold-900/40 text-gold-300 border border-gold-800/40">
+                            {p.user.role}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-cool-gray-400 mt-0.5 truncate">
+                        {p.metadata?.bankName || 'Bank'} · {p.metadata?.accountNumber || '—'} · {p.metadata?.accountHolderName || ''}
+                      </p>
+                      <p className="text-xs font-bold text-emerald-400 mt-1">
+                        ${p.amount.toFixed(2)} <span className="text-cool-gray-500 font-normal">(≈ ₦{ngnAmount})</span>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickApprovePayout(p, 'approve')}
+                        className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {isBusy ? 'Processing…' : '⚡ Approve & Pay'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickApprovePayout(p, 'reject')}
+                        className="px-2.5 py-2 border border-red-900/60 text-red-400 hover:bg-red-950/40 text-xs font-semibold rounded-lg transition-colors disabled:opacity-50"
+                        title="Reject payout request"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Post-Escrow Holding Releases */}
+        <div className="bg-charcoal-800 border border-charcoal-700 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span>🔒</span> Escrow Releases (36h Hold)
+              </h2>
+              <p className="text-xs text-cool-gray-400 mt-0.5">
+                Release held order funds to seller balances after the 36-hour escrow holding timeframe
+              </p>
+            </div>
+            <Link href="/admin/escrow" className="text-xs text-gold-500 hover:text-gold-400 font-medium whitespace-nowrap">
+              Escrow Console →
+            </Link>
+          </div>
+
+          {pendingEscrows.length === 0 ? (
+            <div className="py-8 text-center bg-charcoal-900/40 border border-charcoal-700/60 rounded-xl">
+              <p className="text-sm text-cool-gray-300 font-medium">No held escrow balances awaiting release</p>
+              <p className="text-xs text-cool-gray-500 mt-1">Matured escrows automatically credit seller balances after 36h</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {pendingEscrows.slice(0, 5).map((tx) => {
+                const sellerLabel = tx.toUser?.storeName || (tx.toUser ? `${tx.toUser.firstName} ${tx.toUser.lastName}`.trim() : null);
+                const hrsLeft = tx.holdRemainingMs ? Math.ceil(tx.holdRemainingMs / (60 * 60 * 1000)) : 0;
+                const isBusy = processingId === tx.id;
+                return (
+                  <div
+                    key={tx.id}
+                    className="p-3.5 bg-charcoal-900/60 border border-charcoal-700 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-mono font-bold text-white">{tx.orderId || tx.transactionId}</span>
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${
+                            tx.holdReady
+                              ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-800/50'
+                              : 'bg-amber-950/60 text-amber-300 border border-amber-800/50'
+                          }`}
+                        >
+                          {tx.holdReady ? '✓ Hold Complete — Ready' : `⏳ ${hrsLeft}h hold left`}
+                        </span>
+                      </div>
+                      <p className="text-xs text-cool-gray-400 mt-0.5 truncate">
+                        {sellerLabel ? `Seller: ${sellerLabel}` : tx.description}
+                      </p>
+                      <p className="text-xs font-bold text-gold-400 mt-1">${tx.amount.toFixed(2)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleQuickReleaseEscrow(tx)}
+                      className="px-3.5 py-2 bg-gold-600 hover:bg-gold-500 text-charcoal-950 text-xs font-bold rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      {isBusy ? 'Releasing…' : tx.holdReady ? '✓ Approve Release' : '⚡ Release Now'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -374,11 +672,11 @@ export default function AdminDashboard() {
         {[
           { href: '/admin/users', icon: '👥', label: 'Users', sub: 'Manage accounts' },
           { href: '/admin/approvals', icon: '✅', label: 'Approvals', sub: 'Review applications' },
+          { href: '/admin/payouts', icon: '💸', label: 'Payouts', sub: 'Approve & pay sellers' },
           { href: '/admin/transactions', icon: '💳', label: 'Transactions', sub: 'View all payments' },
           { href: '/admin/orders', icon: '📦', label: 'Orders', sub: 'Track orders' },
           { href: '/admin/escrow', icon: '🔒', label: 'Escrow', sub: 'Approve releases' },
           { href: '/admin/support', icon: '💬', label: 'Support', sub: 'Help customers' },
-          { href: '/admin/reports', icon: '📊', label: 'Reports', sub: 'Platform analytics' },
           { href: '/admin/settings', icon: '⚙️', label: 'Settings', sub: 'Configure platform' },
         ].map(({ href, icon, label, sub }) => (
           <Link

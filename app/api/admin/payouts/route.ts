@@ -10,14 +10,20 @@ export async function GET(request: NextRequest) {
   if (error) return sendError(error, 401);
 
   try {
+    // Sweep any matured 36h escrows first so admin sees up-to-date balances & requests
+    const { clearAllMatureEscrows } = await import('@/backend/utils/escrow');
+    await clearAllMatureEscrows().catch(e => console.warn('[Admin Payouts] clearAllMatureEscrows:', e));
+
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || 'all';
 
     // 1. Fetch all withdrawal transactions
     let payouts = await Transaction.find({ type: 'withdrawal' });
 
-    // 2. Filter by status if specified
-    if (status !== 'all') {
+    // 2. Filter by status if specified (treat 'pending' and legacy 'pending_manual' together)
+    if (status === 'pending') {
+      payouts = payouts.filter(p => p.status === 'pending' || p.status === 'pending_manual');
+    } else if (status !== 'all') {
       payouts = payouts.filter(p => p.status === status);
     }
 
@@ -138,7 +144,7 @@ export async function POST(request: NextRequest) {
       return sendError('Payout request not found', 404);
     }
 
-    if (targetPayout.status !== 'pending') {
+    if (targetPayout.status !== 'pending' && targetPayout.status !== 'pending_manual') {
       return sendError(`Cannot action this payout. Current status is ${targetPayout.status}`, 400);
     }
 
@@ -178,6 +184,7 @@ export async function POST(request: NextRequest) {
       const meta = targetPayout.metadata || {};
       const bankName = String(meta.bankName || '').trim();
       const accountNumber = String(meta.accountNumber || '').trim();
+      const accountHolderName = String(meta.accountHolderName || '').trim();
       let bankCode = String(meta.bankCode || '').trim();
 
       if (!bankName || !accountNumber) {
@@ -212,6 +219,7 @@ export async function POST(request: NextRequest) {
                 account_number: accountNumber,
                 amount: payoutAmountNGN,
                 currency: 'NGN',
+                ...(accountHolderName ? { beneficiary_name: accountHolderName } : {}),
                 narration: `Payout for ${targetPayout.transactionId || payoutId} - Multivendor Marketplace`,
                 reference: targetPayout.transactionId || `WDL-${Date.now()}`,
                 debit_currency: process.env.FLUTTERWAVE_DEBIT_CURRENCY || 'NGN',
