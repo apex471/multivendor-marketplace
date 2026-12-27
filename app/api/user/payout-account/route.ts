@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { verifyToken } from '@/backend/utils/jwt';
 import { User } from '@/backend/models/User';
+import { fetchNigerianBanks, findMatchingBankCode } from '@/backend/utils/banks';
 import { sendSuccess, sendError, sendServerError } from '@/backend/utils/responseAppRouter';
 
 function getAuth(req: NextRequest) {
@@ -27,6 +28,8 @@ export async function GET(request: NextRequest) {
       accountNumber: user.accountNumber ?? null,
       accountName:   user.accountName   ?? null,
       bankCode:      user.bankCode      ?? null,
+      isVerified:    user.payoutAccountVerified ?? false,
+      updatedAt:     user.payoutAccountUpdatedAt ?? null,
     });
   } catch (err) {
     console.error('[payout-account GET]', err);
@@ -42,29 +45,54 @@ export async function PUT(request: NextRequest) {
 
   try {
     const body = await request.json().catch(() => ({}));
-    const bankName      = String(body.bankName      ?? '').trim();
-    const accountNumber = String(body.accountNumber ?? '').trim();
+    let bankName        = String(body.bankName      ?? '').trim();
+    const accountNumber = String(body.accountNumber ?? '').trim().replace(/\s+/g, '');
     const accountName   = String(body.accountName   ?? '').trim();
-    const bankCode      = String(body.bankCode      ?? '').trim();
+    let bankCode        = String(body.bankCode      ?? '').trim();
+    const isVerified    = Boolean(body.verified);
 
-    if (!bankName)      return sendError('Bank name is required', 400);
     if (!accountNumber) return sendError('Account number is required', 400);
-    if (!accountName)   return sendError('Account holder name is required', 400);
-
-    // Basic Nigerian account number validation (10 digits)
     if (!/^\d{10}$/.test(accountNumber)) {
       return sendError('Account number must be exactly 10 digits', 400);
     }
+    if (!accountName) return sendError('Account holder name is required', 400);
 
+    // Resolve bankCode or bankName from bank directory if one is missing
+    if (!bankCode || !bankName) {
+      const { banks } = await fetchNigerianBanks();
+      if (!bankCode && bankName) {
+        bankCode = findMatchingBankCode(bankName, banks) || '';
+      }
+      if (!bankName && bankCode) {
+        bankName = banks.find(b => b.code === bankCode)?.name || '';
+      }
+    }
+
+    if (!bankName) return sendError('Please select a bank', 400);
+    if (!bankCode) {
+      return sendError('Could not determine bank code. Please select your bank from the bank list.', 400);
+    }
+
+    const updatedAt = new Date();
     await User.updateOne(payload.userId, {
       bankName,
       accountNumber,
       accountName,
-      bankCode: bankCode || undefined,
+      bankCode,
+      payoutAccountVerified: isVerified,
+      payoutAccountUpdatedAt: updatedAt,
     });
 
     return sendSuccess(
-      { bankName, accountNumber, accountName, bankCode: bankCode || null },
+      {
+        hasPayoutAccount: true,
+        bankName,
+        accountNumber,
+        accountName,
+        bankCode,
+        isVerified,
+        updatedAt,
+      },
       'Payout account saved successfully'
     );
   } catch (err) {
@@ -81,11 +109,13 @@ export async function DELETE(request: NextRequest) {
 
   try {
     await User.updateOne(payload.userId, {
-      bankName:      undefined,
-      accountNumber: undefined,
-      accountName:   undefined,
-      bankCode:      undefined,
-    } as any);
+      bankName:               undefined,
+      accountNumber:          undefined,
+      accountName:            undefined,
+      bankCode:               undefined,
+      payoutAccountVerified:  undefined,
+      payoutAccountUpdatedAt: undefined,
+    } as Record<string, undefined>);
     return sendSuccess({}, 'Payout account removed');
   } catch (err) {
     console.error('[payout-account DELETE]', err);

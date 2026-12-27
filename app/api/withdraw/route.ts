@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { Transaction } from '@/backend/models/Transaction';
 import { User } from '@/backend/models/User';
 import { verifyToken } from '@/backend/utils/jwt';
+import { fetchNigerianBanks, findMatchingBankCode } from '@/backend/utils/banks';
 import { sendSuccess, sendError, sendServerError } from '@/backend/utils/responseAppRouter';
 
 function getAuth(req: NextRequest) {
@@ -68,7 +69,8 @@ export async function GET(request: NextRequest) {
         bankName:      savedUser?.bankName      ?? null,
         accountNumber: savedUser?.accountNumber ?? null,
         accountName:   savedUser?.accountName   ?? null,
-        bankCode:      savedUser?.bankCode       ?? null,
+        bankCode:      savedUser?.bankCode      ?? null,
+        isVerified:    savedUser?.payoutAccountVerified ?? false,
       },
     });
   } catch (err) {
@@ -97,16 +99,22 @@ export async function POST(request: NextRequest) {
     // Fetch saved payout account
     const vendor = await User.findById(payload.userId);
     const bankName          = String(body.bankName          ?? vendor?.bankName      ?? '').trim();
-    const accountNumber     = String(body.accountNumber     ?? vendor?.accountNumber ?? '').trim();
+    const accountNumber     = String(body.accountNumber     ?? vendor?.accountNumber ?? '').trim().replace(/\s+/g, '');
     const accountHolderName = String(body.accountHolderName ?? vendor?.accountName   ?? '').trim();
-    const bankCode          = String(body.bankCode          ?? vendor?.bankCode      ?? '').trim();
+    let bankCode            = String(body.bankCode          ?? vendor?.bankCode      ?? '').trim();
 
     if (!amount || amount <= 0 || isNaN(amount)) {
       return sendError('Please specify a valid withdrawal amount', 400);
     }
+
+    if (!bankCode && bankName) {
+      const { banks } = await fetchNigerianBanks();
+      bankCode = findMatchingBankCode(bankName, banks) || '';
+    }
+
     if (!bankName || !accountNumber || !accountHolderName || !bankCode) {
       return sendError(
-        'No payout account found. Please set up your bank account with a valid bank code in the Payouts tab before requesting a withdrawal.',
+        'No payout account found. Please add your bank account details in the Payouts or Settings tab before requesting a withdrawal.',
         400
       );
     }

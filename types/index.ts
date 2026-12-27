@@ -16,6 +16,10 @@ export interface User {
   phoneNumber?: string;
   storeName?: string;
   subdomain?: string;
+  bankName?: string;
+  accountNumber?: string;
+  accountName?: string;
+  bankCode?: string;
   isEmailVerified?: boolean;
   createdAt?: Date;
   updatedAt?: Date;

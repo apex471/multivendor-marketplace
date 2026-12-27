@@ -73,8 +73,14 @@ export default function BrandDashboard() {
               <Link href="/brand/logistics" className="text-sm hover:text-gold-400 transition-colors">
                 Logistics
               </Link>
+              <Link href="/dashboard/brand?tab=payouts" className="text-sm hover:text-gold-400 transition-colors">
+                Payouts
+              </Link>
               <Link href="/social/feed" className="text-sm hover:text-gold-400 transition-colors">
                 Feed
+              </Link>
+              <Link href="/brand/settings?tab=payout" className="text-sm hover:text-gold-400 transition-colors">
+                Bank Setup
               </Link>
               <Link href="/brand/settings" className="text-sm hover:text-gold-400 transition-colors">
                 Settings

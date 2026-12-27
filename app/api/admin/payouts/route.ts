@@ -291,11 +291,19 @@ export async function POST(request: NextRequest) {
       if (targetPayout.fromUser) {
         try {
           const { Notification } = await import('@/backend/models/Notification');
+          const { User } = await import('@/backend/models/User');
+          const recipientUser = await User.findById(targetPayout.fromUser);
+          const payoutLink =
+            recipientUser?.role === 'brand'
+              ? '/dashboard/brand?tab=payouts'
+              : recipientUser?.role === 'logistics'
+              ? '/logistics/dashboard'
+              : '/dashboard/vendor?tab=payouts';
           await Notification.create({
             recipientId: targetPayout.fromUser,
             type: 'approval',
             text: `Your withdrawal request of $${targetPayout.amount.toFixed(2)} (₦${payoutAmountNGN.toLocaleString()}) has been approved and disbursed!`,
-            link: '/dashboard/vendor?tab=earnings',
+            link: payoutLink,
             isRead: false,
           });
         } catch (notifErr) {

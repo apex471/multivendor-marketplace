@@ -47,6 +47,10 @@ function normalizeUser(backendUser: any): User {
     phoneNumber: backendUser.phoneNumber ?? undefined,
     storeName: backendUser.storeName ?? undefined,
     subdomain: backendUser.subdomain ?? undefined,
+    bankName: backendUser.bankName ?? undefined,
+    accountNumber: backendUser.accountNumber ?? undefined,
+    accountName: backendUser.accountName ?? undefined,
+    bankCode: backendUser.bankCode ?? undefined,
     isEmailVerified: backendUser.isEmailVerified ?? false,
   };
 }

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import { getAuthToken, getStoredUser, storeUser } from '@/lib/api/auth';
+import PayoutAccountManager from '@/components/payouts/PayoutAccountManager';
 
 function UploadZone({
   label,
@@ -181,7 +182,7 @@ function UploadZone({
 
 export default function BrandSettingsPage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'store' | 'profile' | 'password'>('store');
+  const [activeTab, setActiveTab] = useState<'store' | 'profile' | 'payout' | 'password'>('store');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -193,6 +194,14 @@ export default function BrandSettingsPage() {
     banner: null as string | null,
   });
   const [passwordData, setPasswordData] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'store' || t === 'profile' || t === 'payout' || t === 'password') {
+      setActiveTab(t);
+    }
+  }, []);
 
   useEffect(() => {
     const token = getAuthToken();
@@ -294,7 +303,8 @@ export default function BrandSettingsPage() {
   const tabs = [
     { id: 'store' as const,    label: 'Store Appearance', icon: '🏪' },
     { id: 'profile' as const,  label: 'Business Info',    icon: '👤' },
-    { id: 'password' as const, label: 'Password',          icon: '🔒' },
+    { id: 'payout' as const,   label: 'Payout Details',   icon: '💳' },
+    { id: 'password' as const, label: 'Password',         icon: '🔒' },
   ];
 
   return (
@@ -515,6 +525,18 @@ export default function BrandSettingsPage() {
                 >
                   {saving ? 'Saving…' : 'Save Changes'}
                 </button>
+              </div>
+            )}
+
+            {/* Payout Details Tab */}
+            {activeTab === 'payout' && (
+              <div className="bg-white dark:bg-charcoal-800 rounded-2xl shadow-sm border border-cool-gray-100 dark:border-charcoal-700 p-6">
+                <PayoutAccountManager
+                  variant="adaptive"
+                  accent="gold"
+                  title="Payout & Bank Details"
+                  subtitle="Configure and verify the bank account where your brand sales revenue and escrow releases will be paid."
+                />
               </div>
             )}
 

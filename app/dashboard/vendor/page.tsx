@@ -8,6 +8,7 @@ import { buildLogisticsReferralUrl } from '@/lib/utils/referral';
 import { useAuth } from '@/contexts/AuthContext';
 import { getAuthToken } from '@/lib/api/auth';
 import { useLocalization } from '@/contexts/LocalizationContext';
+import PayoutAccountManager, { PayoutAccountInfo } from '@/components/payouts/PayoutAccountManager';
 
 type TabType = 'overview' | 'products' | 'orders' | 'tickets' | 'logistics' | 'archives' | 'analytics' | 'payouts' | 'settings';
 
@@ -85,6 +86,7 @@ export default function VendorDashboard() {
   const [showPayoutModal, setShowPayoutModal] = useState(false);
   const [payoutAmount, setPayoutAmount] = useState('');
   const [payoutBankName, setPayoutBankName] = useState('');
+  const [payoutBankCode, setPayoutBankCode] = useState('');
   const [payoutAccHolder, setPayoutAccHolder] = useState('');
   const [payoutAccNumber, setPayoutAccNumber] = useState('');
   const [payoutRouting, setPayoutRouting] = useState('');
@@ -93,39 +95,8 @@ export default function VendorDashboard() {
   const [isSubmittingPayout, setIsSubmittingPayout] = useState(false);
 
   // Saved payout account
-  const [savedPayoutAccount, setSavedPayoutAccount] = useState<{
-    hasAccount: boolean; bankName: string|null; accountNumber: string|null; accountName: string|null; bankCode: string|null;
-  } | null>(null);
+  const [savedPayoutAccount, setSavedPayoutAccount] = useState<PayoutAccountInfo | null>(null);
   const [showAccountSetup, setShowAccountSetup] = useState(false);
-  const [acctSetupBank, setAcctSetupBank] = useState('');
-  const [acctSetupNumber, setAcctSetupNumber] = useState('');
-  const [acctSetupName, setAcctSetupName] = useState('');
-  const [acctSetupCode, setAcctSetupCode] = useState('');
-  const [isSavingAccount, setIsSavingAccount] = useState(false);
-  const [acctSetupMsg, setAcctSetupMsg] = useState<{type:'success'|'error';text:string}|null>(null);
-
-  const handleSavePayoutAccount = async () => {
-    if (!acctSetupBank.trim() || !acctSetupNumber.trim() || !acctSetupName.trim()) {
-      setAcctSetupMsg({ type: 'error', text: 'Bank name, account number and account name are required' }); return;
-    }
-    setIsSavingAccount(true); setAcctSetupMsg(null);
-    try {
-      const token = getAuthToken();
-      const res = await fetch('/api/user/payout-account', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ bankName: acctSetupBank, accountNumber: acctSetupNumber, accountName: acctSetupName, bankCode: acctSetupCode }),
-      });
-      const json = await res.json();
-      if (!res.ok) { setAcctSetupMsg({ type: 'error', text: json.message || 'Failed to save' }); return; }
-      setAcctSetupMsg({ type: 'success', text: '✓ Payout account saved! Future withdrawals will use this account automatically.' });
-      setSavedPayoutAccount({ hasAccount: true, bankName: acctSetupBank, accountNumber: acctSetupNumber, accountName: acctSetupName, bankCode: acctSetupCode });
-      // Pre-populate withdrawal form too
-      setPayoutBankName(acctSetupBank); setPayoutAccHolder(acctSetupName); setPayoutAccNumber(acctSetupNumber);
-      setTimeout(() => { setShowAccountSetup(false); setAcctSetupMsg(null); }, 2500);
-    } catch { setAcctSetupMsg({ type: 'error', text: 'Network error. Please try again.' }); }
-    finally { setIsSavingAccount(false); }
-  };
 
   const loadPayoutData = useCallback(async () => {
     try {
@@ -140,28 +111,37 @@ export default function VendorDashboard() {
         setTotalEarned(json.data.totalEarned ?? 0);
         setTotalWithdrawn(json.data.totalWithdrawn ?? 0);
         setPayoutHistory(json.data.history ?? []);
-        // Pre-populate form + set saved account state
         if (json.data.savedPayoutAccount) {
-          const spa = json.data.savedPayoutAccount;
+          const spa: PayoutAccountInfo = json.data.savedPayoutAccount;
           setSavedPayoutAccount(spa);
           if (spa.hasAccount) {
             setPayoutBankName(spa.bankName ?? '');
+            setPayoutBankCode(spa.bankCode ?? '');
             setPayoutAccHolder(spa.accountName ?? '');
             setPayoutAccNumber(spa.accountNumber ?? '');
-            // Pre-fill setup form too
-            setAcctSetupBank(spa.bankName ?? '');
-            setAcctSetupName(spa.accountName ?? '');
-            setAcctSetupNumber(spa.accountNumber ?? '');
-            setAcctSetupCode(spa.bankCode ?? '');
           }
         }
       }
     } catch { /* silent */ }
   }, []);
 
-  // Reload payout data whenever user switches to the payouts tab
+  // Support deep links like /dashboard/vendor?tab=payouts or ?tab=earnings
   useEffect(() => {
-    if (activeTab === 'payouts') loadPayoutData();
+    if (typeof window === 'undefined') return;
+    const rawTab = new URLSearchParams(window.location.search).get('tab');
+    if (rawTab === 'earnings') {
+      setActiveTab('payouts');
+      return;
+    }
+    const validTabs: TabType[] = ['overview', 'products', 'orders', 'tickets', 'logistics', 'archives', 'analytics', 'payouts', 'settings'];
+    if (rawTab && validTabs.includes(rawTab as TabType)) {
+      setActiveTab(rawTab as TabType);
+    }
+  }, []);
+
+  // Reload payout data whenever user switches to the payouts or settings tab
+  useEffect(() => {
+    if (activeTab === 'payouts' || activeTab === 'settings') loadPayoutData();
   }, [activeTab, loadPayoutData]);
 
   // ── Archives Handlers ───────────────────────────────────────────────────
@@ -290,8 +270,14 @@ export default function VendorDashboard() {
     setPayoutError(''); setPayoutSuccess('');
     const amount = parseFloat(payoutAmount);
     if (!amount || amount <= 0) { setPayoutError('Enter a valid withdrawal amount'); return; }
-    if (!payoutBankName.trim() || !payoutAccHolder.trim() || !payoutAccNumber.trim()) {
-      setPayoutError('Bank name, account holder, and account number are required'); return;
+
+    const bankName = (savedPayoutAccount?.bankName || payoutBankName).trim();
+    const bankCode = (savedPayoutAccount?.bankCode || payoutBankCode).trim();
+    const accountHolderName = (savedPayoutAccount?.accountName || payoutAccHolder).trim();
+    const accountNumber = (savedPayoutAccount?.accountNumber || payoutAccNumber).trim();
+
+    if (!bankName || !accountHolderName || !accountNumber || !bankCode) {
+      setPayoutError('Please set up a verified bank payout account before requesting a withdrawal.'); return;
     }
     try {
       setIsSubmittingPayout(true);
@@ -299,12 +285,12 @@ export default function VendorDashboard() {
       const res = await fetch('/api/withdraw', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ amount, bankName: payoutBankName, accountHolderName: payoutAccHolder, accountNumber: payoutAccNumber, routingNumber: payoutRouting }),
+        body: JSON.stringify({ amount, bankName, bankCode, accountHolderName, accountNumber, routingNumber: payoutRouting }),
       });
       const json = await res.json();
       if (!res.ok) { setPayoutError(json.message || 'Request failed'); return; }
-      setPayoutSuccess('✓ Withdrawal request submitted! Admin will review and process within 2-3 business days.');
-      setPayoutAmount(''); setPayoutBankName(''); setPayoutAccHolder(''); setPayoutAccNumber(''); setPayoutRouting('');
+      setPayoutSuccess(json.message || '✓ Withdrawal request submitted!');
+      setPayoutAmount(''); setPayoutRouting('');
       loadPayoutData();
       setTimeout(() => { setShowPayoutModal(false); setPayoutSuccess(''); }, 3000);
     } catch (err: any) { setPayoutError(err.message || 'Failed to submit withdrawal request'); }
@@ -974,6 +960,30 @@ export default function VendorDashboard() {
                   </button>
                   <button onClick={() => { setSettingsForm({ storeName: user?.fullName || '', bio: (user as any)?.bio || '', email: user?.email || '', phone: (user as any)?.phoneNumber || '' }); setAvatar(user?.avatar || ''); setBanner(user?.banner || ''); }} className="px-6 py-3 border border-charcoal-600 text-cool-gray-300 rounded-xl hover:bg-charcoal-700 transition-colors font-semibold min-h-12">Cancel</button>
                 </div>
+
+                <div className="pt-8 mt-8 border-t border-charcoal-700">
+                  <PayoutAccountManager
+                    initialAccount={savedPayoutAccount}
+                    variant="dark"
+                    accent="purple"
+                    title="🏦 Payout & Bank Account Details"
+                    subtitle="Verify and save the bank account where sales payouts will be transferred."
+                    onSaved={(acct) => {
+                      setSavedPayoutAccount(acct);
+                      setPayoutBankName(acct.bankName || '');
+                      setPayoutBankCode(acct.bankCode || '');
+                      setPayoutAccHolder(acct.accountName || '');
+                      setPayoutAccNumber(acct.accountNumber || '');
+                    }}
+                    onRemoved={() => {
+                      setSavedPayoutAccount({ hasAccount: false, bankName: null, accountNumber: null, accountName: null, bankCode: null });
+                      setPayoutBankName('');
+                      setPayoutBankCode('');
+                      setPayoutAccHolder('');
+                      setPayoutAccNumber('');
+                    }}
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -1106,56 +1116,34 @@ export default function VendorDashboard() {
               {/* Payout Account Setup Modal */}
               {showAccountSetup && (
                 <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[100] p-4 backdrop-blur-sm">
-                  <div className="bg-charcoal-800 border border-charcoal-700 rounded-2xl w-full max-w-md shadow-2xl p-6">
+                  <div className="bg-charcoal-800 border border-charcoal-700 rounded-2xl w-full max-w-md shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
                     <div className="flex items-center justify-between mb-4 pb-3 border-b border-charcoal-700">
-                      <div>
-                        <h3 className="text-lg font-bold text-white">🏦 Payout Account</h3>
-                        <p className="text-xs text-cool-gray-500 mt-0.5">Saved once — used for all future withdrawals</p>
-                      </div>
+                      <span className="text-sm font-bold text-purple-400 uppercase tracking-wider">Bank Account Setup</span>
                       <button type="button" onClick={() => setShowAccountSetup(false)} className="text-cool-gray-400 hover:text-white text-2xl leading-none">×</button>
                     </div>
-                    <div className="space-y-4">
-                      <div>
-                        <label className="block text-xs font-bold text-cool-gray-400 uppercase tracking-wider mb-1">Bank Name *</label>
-                        <input type="text" placeholder="e.g. Zenith Bank, GTBank, Access Bank" value={acctSetupBank}
-                          onChange={e => setAcctSetupBank(e.target.value)}
-                          className="w-full px-4 py-2.5 bg-charcoal-700 border border-charcoal-600 rounded-xl text-white outline-none focus:ring-2 focus:ring-purple-500 text-sm" />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-cool-gray-400 uppercase tracking-wider mb-1">Account Name *</label>
-                        <input type="text" placeholder="As it appears on your bank account" value={acctSetupName}
-                          onChange={e => setAcctSetupName(e.target.value)}
-                          className="w-full px-4 py-2.5 bg-charcoal-700 border border-charcoal-600 rounded-xl text-white outline-none focus:ring-2 focus:ring-purple-500 text-sm" />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-cool-gray-400 uppercase tracking-wider mb-1">Account Number * <span className="normal-case font-normal text-cool-gray-500">(10 digits)</span></label>
-                        <input type="text" placeholder="0123456789" value={acctSetupNumber}
-                          onChange={e => setAcctSetupNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                          className="w-full px-4 py-2.5 bg-charcoal-700 border border-charcoal-600 rounded-xl text-white outline-none focus:ring-2 focus:ring-purple-500 text-sm font-mono tracking-widest" />
-                        <p className="text-[10px] text-cool-gray-600 mt-1">{acctSetupNumber.length}/10 digits</p>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-cool-gray-400 uppercase tracking-wider mb-1">Bank Code <span className="normal-case font-normal">(Optional)</span></label>
-                        <input type="text" placeholder="e.g. 057 (Zenith), 058 (GTBank)" value={acctSetupCode}
-                          onChange={e => setAcctSetupCode(e.target.value)}
-                          className="w-full px-4 py-2.5 bg-charcoal-700 border border-charcoal-600 rounded-xl text-white outline-none focus:ring-2 focus:ring-purple-500 text-sm font-mono" />
-                      </div>
-                      {acctSetupMsg && (
-                        <div className={`p-3 rounded-xl text-xs font-semibold border ${acctSetupMsg.type === 'success' ? 'bg-green-950/60 text-green-300 border-green-900/50' : 'bg-red-950/60 text-red-300 border-red-900/50'}`}>
-                          {acctSetupMsg.text}
-                        </div>
-                      )}
-                      <div className="grid grid-cols-2 gap-3 pt-1">
-                        <button type="button" onClick={() => setShowAccountSetup(false)}
-                          className="py-3 bg-charcoal-700 hover:bg-charcoal-600 text-cool-gray-300 font-semibold rounded-xl text-sm transition-colors cursor-pointer">
-                          Cancel
-                        </button>
-                        <button type="button" onClick={handleSavePayoutAccount} disabled={isSavingAccount}
-                          className="py-3 bg-purple-600 hover:bg-purple-500 active:bg-purple-700 text-white font-bold rounded-xl text-sm transition-colors cursor-pointer disabled:opacity-50">
-                          {isSavingAccount ? 'Saving…' : '✓ Save Account'}
-                        </button>
-                      </div>
-                    </div>
+                    <PayoutAccountManager
+                      initialAccount={savedPayoutAccount}
+                      variant="dark"
+                      accent="purple"
+                      title="🏦 Vendor Payout Account"
+                      subtitle="Verify your bank account once — used automatically for all future withdrawals."
+                      onSaved={(acct) => {
+                        setSavedPayoutAccount(acct);
+                        setPayoutBankName(acct.bankName || '');
+                        setPayoutBankCode(acct.bankCode || '');
+                        setPayoutAccHolder(acct.accountName || '');
+                        setPayoutAccNumber(acct.accountNumber || '');
+                        setTimeout(() => setShowAccountSetup(false), 1200);
+                      }}
+                      onRemoved={() => {
+                        setSavedPayoutAccount({ hasAccount: false, bankName: null, accountNumber: null, accountName: null, bankCode: null });
+                        setPayoutBankName('');
+                        setPayoutBankCode('');
+                        setPayoutAccHolder('');
+                        setPayoutAccNumber('');
+                      }}
+                      onCancel={() => setShowAccountSetup(false)}
+                    />
                   </div>
                 </div>
               )}
@@ -1168,8 +1156,8 @@ export default function VendorDashboard() {
                       <button type="button" onClick={() => setShowPayoutModal(false)} className="text-cool-gray-400 hover:text-white text-2xl leading-none transition-colors">×</button>
                     </div>
                     <form onSubmit={handlePayoutSubmit} className="space-y-4">
-                      {/* Show saved account info */}
-                      {savedPayoutAccount?.hasAccount && (
+                      {/* Show saved account info or prompt to add one */}
+                      {savedPayoutAccount?.hasAccount ? (
                         <div className="p-3 bg-charcoal-700/60 border border-charcoal-600/60 rounded-xl flex items-center justify-between gap-3">
                           <div>
                             <p className="text-xs text-cool-gray-400">Paying out to:</p>
@@ -1178,6 +1166,14 @@ export default function VendorDashboard() {
                           </div>
                           <button type="button" onClick={() => { setShowPayoutModal(false); setShowAccountSetup(true); }}
                             className="text-xs text-purple-400 hover:text-purple-300 underline whitespace-nowrap">Change</button>
+                        </div>
+                      ) : (
+                        <div className="p-3.5 bg-amber-950/50 border border-amber-700/60 rounded-xl flex items-center justify-between gap-3">
+                          <p className="text-xs text-amber-300">No saved bank account configured yet.</p>
+                          <button type="button" onClick={() => { setShowPayoutModal(false); setShowAccountSetup(true); }}
+                            className="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-bold whitespace-nowrap">
+                            Add Account
+                          </button>
                         </div>
                       )}
                       <div>
@@ -1192,26 +1188,6 @@ export default function VendorDashboard() {
                         </div>
                         <p className="text-[11px] text-cool-gray-500 mt-1">Available: {formatPrice(walletBalance)}</p>
                       </div>
-                      {/* Only show bank fields if no saved account */}
-                      {!savedPayoutAccount?.hasAccount && (
-                        <>
-                          <div>
-                            <label className="block text-xs font-bold text-cool-gray-400 uppercase tracking-wider mb-1">Bank Name *</label>
-                            <input type="text" placeholder="e.g. Zenith Bank" value={payoutBankName} onChange={e => setPayoutBankName(e.target.value)}
-                              className="w-full px-4 py-2.5 bg-charcoal-700 border border-charcoal-600 rounded-xl text-white outline-none focus:ring-2 focus:ring-purple-500 text-sm" />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-cool-gray-400 uppercase tracking-wider mb-1">Account Holder Name *</label>
-                            <input type="text" placeholder="Full name on account" value={payoutAccHolder} onChange={e => setPayoutAccHolder(e.target.value)}
-                              className="w-full px-4 py-2.5 bg-charcoal-700 border border-charcoal-600 rounded-xl text-white outline-none focus:ring-2 focus:ring-purple-500 text-sm" />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-cool-gray-400 uppercase tracking-wider mb-1">Account Number *</label>
-                            <input type="text" placeholder="10-digit account number" value={payoutAccNumber} onChange={e => setPayoutAccNumber(e.target.value)}
-                              className="w-full px-4 py-2.5 bg-charcoal-700 border border-charcoal-600 rounded-xl text-white outline-none focus:ring-2 focus:ring-purple-500 text-sm font-mono" />
-                          </div>
-                        </>
-                      )}
                       {payoutError   && <div className="p-3 bg-red-950/60 text-red-300 border border-red-900/50 rounded-xl text-xs font-semibold">{payoutError}</div>}
                       {payoutSuccess && <div className="p-3 bg-green-950/60 text-green-300 border border-green-900/50 rounded-xl text-xs font-semibold">{payoutSuccess}</div>}
                       <div className="grid grid-cols-2 gap-3 pt-2">
